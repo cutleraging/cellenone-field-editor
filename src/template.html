@@ -1,0 +1,1458 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>cellenONE Field Editor</title>
+    <style>
+      :root {
+        font-family:
+          Inter,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        color: #203440;
+        background: #eef2f5;
+        font-size: 13px;
+        --blue: #176ea5;
+        --line: #d3dfe6;
+        --muted: #607782;
+        --pale: #e9f3f9;
+        --accent: #e78625;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+        border: 1px solid #c9d7df;
+        background: #fff;
+        color: inherit;
+        border-radius: 6px;
+        padding: 7px 11px;
+      }
+      button:hover:not(:disabled) {
+        background: #edf6fc;
+        border-color: #80b3d3;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #f1b45e;
+        outline-offset: 2px;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+      button.active,
+      button.primary {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: #fff;
+      }
+      input,
+      select {
+        border: 1px solid #c3d3dd;
+        border-radius: 4px;
+        padding: 5px 7px;
+        background: white;
+        color: inherit;
+      }
+      input[type="number"] {
+        width: 78px;
+      }
+      input[type="range"] {
+        padding: 0;
+        width: 115px;
+        accent-color: var(--blue);
+      }
+      input[type="checkbox"] {
+        accent-color: var(--blue);
+      }
+      header {
+        height: 68px;
+        background: #fff;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        padding: 0 22px;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 240px;
+      }
+      .mark {
+        display: grid;
+        grid-template-columns: repeat(3, 5px);
+        gap: 3px;
+        padding: 10px;
+        background: #e5f2fa;
+        border-radius: 9px;
+      }
+      .mark i {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--blue);
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0;
+        font-weight: 650;
+        letter-spacing: -0.3px;
+      }
+      .sub,
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .file {
+        padding-left: 20px;
+        border-left: 1px solid var(--line);
+      }
+      .file strong {
+        display: block;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 4px 8px;
+        border-radius: 4px;
+        color: #8a5719;
+        background: #fff1d9;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .status {
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .status.dirty {
+        color: #9b611c;
+      }
+      .nav {
+        height: 47px;
+        background: #fff;
+        display: flex;
+        align-items: stretch;
+        padding: 0 22px;
+        border-bottom: 1px solid var(--line);
+        gap: 5px;
+      }
+      .tab {
+        border: 0;
+        border-radius: 0;
+        padding: 0 23px;
+        background: none;
+        color: var(--muted);
+        border-bottom: 3px solid transparent;
+        font-weight: 600;
+      }
+      .tab.active {
+        background: transparent;
+        color: var(--blue);
+        border-bottom-color: var(--blue);
+      }
+      .nav .context {
+        align-self: center;
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .main {
+        padding: 16px 22px 45px;
+      }
+      .panel {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        overflow: hidden;
+      }
+      .panel-title {
+        padding: 12px 15px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .panel-title h2 {
+        font-size: 13px;
+        margin: 0;
+        font-weight: 650;
+      }
+      .panel-title .muted {
+        margin-left: auto;
+      }
+      .geometry {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 13px;
+      }
+      .geo-group {
+        background: #e3eff7;
+        border: 1px solid #d1e1ec;
+        border-radius: 7px;
+        padding: 10px 12px;
+        min-width: 145px;
+      }
+      .geo-group h3 {
+        font-size: 12px;
+        margin: 0 0 8px;
+      }
+      .geo-group label {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-top: 5px;
+        color: #4f6878;
+        font-size: 12px;
+      }
+      .geo-group input {
+        width: 76px;
+      }
+      .geo-group .unit {
+        font-weight: 400;
+        color: #607c8c;
+      }
+      .row {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .target-bar {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        gap: 13px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .target-scroll {
+        height: calc(100vh - 465px);
+        min-height: 240px;
+        overflow: auto;
+        background: #f5f9fc;
+        padding: 14px;
+      }
+      .slides {
+        min-width: 620px;
+        transform-origin: top left;
+      }
+      .slide {
+        display: flex;
+        gap: 14px;
+        margin-bottom: 12px;
+      }
+      .slide-label {
+        width: 65px;
+        padding-top: 18px;
+        flex-shrink: 0;
+      }
+      .slide-label strong {
+        display: block;
+        font-size: 12px;
+      }
+      .slide-label small {
+        display: block;
+        color: var(--muted);
+        font-size: 10px;
+        margin-top: 5px;
+      }
+      .slide-bed {
+        display: flex;
+        gap: 5px;
+        padding: 9px;
+        background: #dcebf3;
+        border: 1px solid #c2d4df;
+        border-radius: 5px;
+        position: relative;
+      }
+      .field-tile {
+        padding: 0;
+        border: 2px solid transparent;
+        background: #f6fbfe;
+        border-radius: 3px;
+        position: relative;
+        flex-shrink: 0;
+        overflow: hidden;
+      }
+      .field-tile.selected {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px #fbe1bd;
+      }
+      .tile-head {
+        height: 22px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 6px;
+        font-size: 10px;
+        background: #eff6fa;
+      }
+      .tile-head span:last-child {
+        font-size: 9px;
+        color: var(--muted);
+      }
+      .field-tile.selected .tile-head {
+        background: #fff0dc;
+      }
+      .field-tile canvas {
+        display: block;
+      }
+      .bulk-dot {
+        color: var(--blue) !important;
+        font-weight: bold;
+      }
+      .target-footer {
+        padding: 10px 14px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        gap: 18px;
+        align-items: center;
+        font-size: 12px;
+      }
+      .target-footer strong {
+        color: var(--blue);
+      }
+      .legend {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .legend i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--blue);
+      }
+      .legend i.empty {
+        background: #e3eaf0;
+        border: 1px solid #c5d2db;
+      }
+      .field-layout {
+        display: grid;
+        grid-template-columns: 520px minmax(0, 1fr);
+        gap: 14px;
+        align-items: start;
+      }
+      .source-body {
+        display: grid;
+        grid-template-columns: 270px 1fr;
+        min-height: 430px;
+      }
+      .plate-section {
+        padding: 12px;
+        border-right: 1px solid var(--line);
+      }
+      .plate-label {
+        font-size: 11px;
+        color: var(--muted);
+        margin-bottom: 10px;
+      }
+      .plate-grid {
+        display: grid;
+        grid-template-columns: 19px repeat(16, minmax(0, 1fr));
+        gap: 2px;
+        align-items: center;
+      }
+      .plate-grid .axis {
+        font-size: 9px;
+        text-align: center;
+        color: #6d8390;
+      }
+      .well {
+        border: 1px solid #cadbe6;
+        background: #edf4f8;
+        aspect-ratio: 1;
+        padding: 0;
+        border-radius: 50%;
+        min-width: 0;
+        position: relative;
+      }
+      .well.used {
+        background: #7db3ce;
+        border-color: #5e9dbd;
+      }
+      .well.active {
+        background: var(--blue);
+        border-color: #093b5d;
+        box-shadow: 0 0 0 2px #f3b351;
+        z-index: 1;
+      }
+      .plate-key {
+        margin-top: 12px;
+        display: flex;
+        gap: 10px;
+      }
+      .paint-panel {
+        padding: 12px;
+        background: #f2f8fc;
+        border-top: 1px solid var(--line);
+      }
+      .paint-panel label {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .paint-panel .row + .row {
+        margin-top: 9px;
+      }
+      .well-name {
+        font-size: 15px;
+        font-weight: 650;
+        color: var(--blue);
+      }
+      .value-note {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 8px;
+        line-height: 1.5;
+      }
+      .assignment {
+        min-width: 0;
+      }
+      .table-tools {
+        padding: 9px;
+        display: flex;
+        gap: 5px;
+        align-items: center;
+        font-size: 11px;
+        border-bottom: 1px solid var(--line);
+      }
+      .table-tools select {
+        max-width: 130px;
+        font-size: 11px;
+        padding: 4px;
+      }
+      .table-scroll {
+        height: 430px;
+        overflow: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      th {
+        text-align: left;
+        background: #eaf2f7;
+        color: #58717f;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        font-weight: 600;
+      }
+      td,
+      th {
+        padding: 6px 8px;
+        border-bottom: 1px solid #e8eef2;
+      }
+      tbody tr {
+        cursor: pointer;
+      }
+      tbody tr:hover {
+        background: #eef7fd;
+      }
+      tbody tr.selected {
+        background: #fff0dc;
+        box-shadow: inset 3px 0 var(--accent);
+      }
+      td:last-child,
+      th:last-child {
+        text-align: right;
+      }
+      .field-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 13px;
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .field-header strong {
+        font-size: 14px;
+      }
+      .field-header select {
+        max-width: 160px;
+      }
+      .field-actions {
+        padding: 8px 13px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        background: #f8fafb;
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .grid-wrap {
+        height: calc(100vh - 350px);
+        min-height: 350px;
+        overflow: auto;
+        background: #fff;
+        position: relative;
+      }
+      .grid-wrap canvas {
+        display: block;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      .field-bottom {
+        padding: 9px 13px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .instructions {
+        margin: 10px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      #toast {
+        position: fixed;
+        bottom: 43px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 9px 17px;
+        background: #234455;
+        color: white;
+        border-radius: 6px;
+        z-index: 9;
+        max-width: 80vw;
+        font-size: 12px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (min-width: 1700px) {
+        .field-layout {
+          grid-template-columns: 570px minmax(0, 1fr);
+        }
+        .source-body {
+          grid-template-columns: 300px 1fr;
+        }
+        .plate-grid {
+          gap: 3px;
+        }
+        .table-scroll {
+          height: 490px;
+        }
+      }
+      @media (max-width: 1100px) {
+        header {
+          padding: 0 12px;
+          gap: 10px;
+        }
+        .file {
+          display: none;
+        }
+        .main {
+          padding: 12px 12px 45px;
+        }
+        .nav {
+          padding-left: 12px;
+          padding-right: 12px;
+        }
+        .field-layout {
+          grid-template-columns: 450px minmax(0, 1fr);
+        }
+        .source-body {
+          grid-template-columns: 245px 1fr;
+        }
+        .plate-section {
+          padding: 9px;
+        }
+        .nav .context {
+          font-size: 11px;
+        }
+      }
+      @media (max-width: 820px) {
+        .field-layout {
+          grid-template-columns: 1fr;
+        }
+        .brand {
+          min-width: 0;
+        }
+        .badge {
+          display: none;
+        }
+        .source-body {
+          grid-template-columns: 270px 1fr;
+        }
+        .grid-wrap {
+          height: 500px;
+        }
+        .nav .context {
+          display: none;
+        }
+        .geometry {
+          gap: 6px;
+        }
+        .geo-group {
+          min-width: 130px;
+          flex: 1;
+        }
+        .target-scroll {
+          height: 490px;
+        }
+        .file {
+          display: none;
+        }
+        footer span:last-child {
+          display: none;
+        }
+      }
+
+      [hidden] { display: none !important; }
+      .startup-choices { display: grid; gap: .65rem; min-width: min(22rem, 70vw); }
+      .startup-choice { display: flex; align-items: center; gap: .4rem; }
+      .startup-choice > button { flex: 1; }
+      .startup-choices button:not(.help-trigger) { text-align: left; }
+
+      #plateSize { color: #14191d; }
+      #fileManager { width: min(48rem, 94vw); max-height: 85vh; overflow: auto; }
+      #activeFilename { font-weight: 700; }
+      .file-manager-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+        align-items: start; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }
+      .file-manager-row p { margin: .2rem 0; }
+      .file-manager-row label .sub { display: block; }
+      .file-manager-row button { max-width: 100%; overflow-wrap: anywhere; }
+      .loaded-file-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+      .file-swatch { display: inline-block; flex: none; width: .8rem; height: .8rem; margin-inline: .15rem .35rem; border: 1px solid #314354; border-radius: 50%; }
+      .spot-files-popup { position: fixed; z-index: 35; max-width: min(28rem, 90vw); max-height: min(20rem, 65vh);
+        overflow: auto; background: #fff; border: 1px solid #99b2c3; border-radius: 6px; padding: .65rem;
+        color: #203847; box-shadow: 0 4px 16px #1233; font-size: .82rem; }
+      .spot-files-popup div { display: flex; align-items: center; flex-wrap: wrap; margin: .25rem 0; }
+      .spot-files-popup div > span:last-child { flex-basis: 100%; margin-left: 1.3rem; }
+      .comparing :is(.geometry, .clipboard-bar, .paint-panel, .find-bar, #panelDivider, .field-layout > .panel:first-child, #selectionInspector) { display: none; }
+      .comparing .field-layout { display: block; }
+      .comparing #gridWrap { height: calc(100vh - 315px); }
+      #spotSummary { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .4rem; }
+      #wellDragGhost { position: fixed; inset: 0; pointer-events: none; z-index: 35; }
+      #wellDragGhost span { position: absolute; border: 1px solid #163951; border-radius: 50%; opacity: .85; }
+      #plate .well-drop-target { outline: 2px solid #088066; }
+      #plate .well-drop-invalid { outline: 2px solid #b34422; }
+      .review-map-overview { display: flex; flex-wrap: wrap; gap: .8rem; padding: .5rem 0; }
+      .review-slide-maps { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+      .review-slide-maps strong { font-size: .8rem; flex-basis: 100%; }
+      .review-slide-maps figure { margin: 0; text-align: center; font-size: .72rem; }
+      .review-slide-maps canvas, .review-field-maps canvas { background: #f4f8fa; border: 1px solid var(--line); max-width: 100%; }
+      .review-field-maps details { border-top: 1px solid var(--line); padding: .25rem 0; }
+      .review-field-maps details canvas { display: block; margin: .45rem 0; }
+      #experimentCheckStatus { color: #354e5c; }
+      #targetScroll { overflow-x: auto; }
+      @media (max-width: 650px) {
+        .file-manager-row { grid-template-columns: 1fr 1fr; }
+        .nav .tab { padding-inline: .38rem; }
+        .target-bar, .field-bottom { flex-wrap: wrap; }
+      }
+      .geometry-setting { display: flex; align-items: center; gap: .35rem; }
+      .geometry-setting > label { flex: 1; }
+      .geo-group .setting-help { margin-inline: 0; }
+      #reviewView .review-heading { flex-wrap: wrap; }
+      .template-library { display: grid; grid-template-columns: minmax(11rem, 1fr) minmax(0, 3fr); gap: 1rem; }
+      #templateFolders { display: flex; flex-direction: column; gap: .45rem; align-items: stretch; }
+      #templateFolders button { text-align: left; }
+      #templateFolders button[aria-pressed="true"] { border-color: #176ea5; background: #e5f3fa; }
+      #templateFiles { padding-left: 1.5rem; line-height: 1.8; overflow-wrap: anywhere; }
+      .review-scope, .field-review-scope { margin-block: 0 .8rem; }
+      .dispense-settings { margin-bottom: .5rem; }
+      .experiment-step { margin: 0 0 .65rem; padding: .75rem 1rem; }
+      .experiment-step h3 { margin: 0; margin-right: auto; overflow-wrap: anywhere; }
+      .experiment-step details { margin-top: .45rem; }
+      .experiment-finding { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .3rem 0; }
+      .experiment-finding.warning, .experiment-warning { color: #753e09; background: #fff3dd; padding: .5rem; border-radius: .35rem; }
+      .experiment-warning { margin: .45rem 1rem; }
+      .setting-help { display: inline-flex; position: relative; vertical-align: middle; margin-inline: .25rem; }
+      .setting-help .help-trigger { font-weight: 700; font-size: .75rem; padding: 0; border-radius: 50%; width: 1.2rem; height: 1.2rem; min-width: 1.2rem; }
+      @media (max-width: 650px) {
+        .template-library { grid-template-columns: 1fr; }
+        .experiment-step h3 { flex-basis: 100%; }
+      }
+    </style>
+    <style>
+      #targetView > .panel {
+        border: 0;
+        background: transparent;
+        overflow: visible;
+      }
+      #targetScroll {
+        height: auto;
+        min-height: 0;
+        max-height: none;
+        overflow-x: auto;
+        padding: 16px 0;
+        background: transparent;
+      }
+      .slides {
+        min-width: 0;
+      }
+      .target-bar {
+        border: 0;
+        padding-left: 0;
+      }
+      .target-footer {
+        position: sticky;
+        bottom: 30px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        z-index: 3;
+      }
+      .clipboard-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 9px 12px;
+        background: #e9f3f9;
+        border-bottom: 1px solid var(--line);
+      }
+      .clipboard-bar button {
+        padding: 5px 9px;
+        font-size: 12px;
+      }
+      .well.linked {
+        background: #f2a83d !important;
+        box-shadow: 0 0 0 3px #f4b544;
+        z-index: 2;
+      }
+      tr.hovered {
+        background: #ffedc8 !important;
+        box-shadow: inset 3px 0 #e8a02a;
+      }
+      .slide-label {
+        cursor: pointer;
+        border-radius: 6px;
+      }
+      .slide-label.chosen {
+        color: var(--blue);
+      }
+      .grid-wrap {
+        height: calc(100vh - 400px);
+      }
+      details {
+        margin: 16px 0;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--blue);
+        font-weight: 600;
+      }
+      #plateSize {
+        width: 100px;
+      }
+      .slide-bed {
+        max-width: calc(100% - 80px);
+      }
+      .field-tile {
+        min-width: 0;
+      }
+    </style>
+    <style>
+      #contextMenu {
+        position: fixed;
+        z-index: 40;
+        background: white;
+        border: 1px solid #a9bdcb;
+        box-shadow: 0 10px 35px #1235;
+        border-radius: 8px;
+        padding: 5px;
+        width: 265px;
+        max-height: 85vh;
+        overflow: auto;
+      }
+      #contextMenu button {
+        display: block;
+        text-align: left;
+        width: 100%;
+        border: 0;
+        font-size: 12px;
+      }
+      dialog {
+        border: 1px solid #b8cdd8;
+        border-radius: 12px;
+        max-width: 720px;
+        width: 90vw;
+        padding: 22px;
+        box-shadow: 0 20px 80px #1235;
+      }
+      dialog::backdrop {
+        background: #17334055;
+      }
+      dialog h2 {
+        font-size: 18px;
+      }
+      dialog p {
+        line-height: 1.6;
+      }
+      .source-selected {
+        outline: 2px solid #182c41;
+        outline-offset: 1px;
+      }
+      .well.linked {
+        outline: 3px solid #e6a43b !important;
+        opacity: 1 !important;
+      }
+      .find-bar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 9px;
+        background: #edf5fa;
+      }
+      .find-bar input {
+        width: 160px;
+      }
+      .review-heading {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        flex-wrap: wrap;
+      }
+      .review-heading h2 {
+        margin-bottom: 5px;
+      }
+      .review-heading p {
+        color: var(--muted);
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 12px;
+        margin: 15px 0;
+      }
+      .metrics button {
+        text-align: left;
+        padding: 18px;
+      }
+      .metrics strong {
+        display: block;
+        font-size: 25px;
+        color: var(--blue);
+        margin-bottom: 8px;
+      }
+      .metrics span {
+        font-size: 12px;
+      }
+      .review-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .review-panel {
+        padding: 16px;
+        margin-bottom: 14px;
+      }
+      .review-panel h3 {
+        margin-top: 0;
+      }
+      .review-panel td {
+        white-space: normal;
+        text-align: left;
+      }
+      .review-panel th {
+        text-align: left;
+      }
+      .review-panel button {
+        font-size: 12px;
+      }
+      .rule-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .rule-grid label {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .finding {
+        padding: 10px;
+        border-left: 4px solid #d8a43c;
+        background: #fff8e9;
+        margin-bottom: 10px;
+      }
+      .finding.blocked {
+        border-color: #c94949;
+        background: #fff1f0;
+      }
+      .finding button {
+        margin-right: 8px;
+      }
+      .distribution {
+        margin: 3px;
+      }
+      #actionHistory li {
+        margin: 8px 0;
+        overflow-wrap: anywhere;
+      }
+      header #undo {
+        max-width: 220px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .grid-wrap {
+        height: calc(100vh - 395px);
+      }
+      @media (max-width: 900px) {
+        .metrics {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .review-grid,
+        .rule-grid {
+          grid-template-columns: 1fr;
+        }
+        .nav .tab {
+          padding: 0 15px;
+        }
+      }
+    </style>
+    <style>
+      .field-layout {
+        --source-width: 290px;
+        grid-template-columns: var(--source-width) 10px minmax(0, 1fr);
+        gap: 7px;
+      }
+      .source-body {
+        display: block;
+        min-height: 0;
+      }
+      .table-open .source-body {
+        display: grid;
+        grid-template-columns: minmax(245px, 1fr) minmax(190px, 1fr);
+      }
+      .plate-section {
+        border-right: 0;
+      }
+      .table-open .plate-section {
+        border-right: 1px solid var(--line);
+      }
+      #toggleTable {
+        margin: 9px 12px;
+      }
+      .plate-grid {
+        gap: 3px;
+      }
+      .paint-panel {
+        padding: 8px 12px;
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        flex-wrap: wrap;
+      }
+      .paint-panel .row + .row {
+        margin-top: 0;
+      }
+      .paint-panel .row {
+        gap: 8px;
+      }
+      .paint-panel input[type="number"] {
+        width: 68px;
+      }
+      .field-actions {
+        padding: 6px 12px;
+      }
+      #panelDivider {
+        cursor: col-resize;
+        background: #dce5eb;
+        border-radius: 6px;
+        touch-action: none;
+      }
+      #panelDivider:hover,
+      #panelDivider:focus {
+        background: #93b7ce;
+      }
+      .grid-wrap {
+        height: calc(100vh - 460px);
+        min-height: 280px;
+      }
+      .scope-label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+      }
+      .scope-label select {
+        padding: 4px 6px;
+      }
+      #scopeFieldsInput {
+        width: 130px;
+      }
+      #selectionInspector {
+        padding: 10px 13px;
+        border-top: 1px solid var(--line);
+      }
+      #selectionSummary {
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      .inspector-link {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 5px 0;
+      }
+      .inspector-link input {
+        width: 90px;
+      }
+      .inspector-link input[type="number"] {
+        width: 65px;
+      }
+      .inspector-link button,
+      #inspectorBody > button {
+        font-size: 11px;
+        padding: 4px 7px;
+        margin-right: 6px;
+      }
+      .link-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      .follow-label {
+        font-size: 10px;
+        display: flex;
+        gap: 3px;
+        align-items: center;
+      }
+      .table-tools {
+        flex-wrap: wrap;
+      }
+      .menu-scope {
+        padding: 8px;
+        font-size: 11px;
+        color: var(--muted);
+        border-bottom: 1px solid var(--line);
+      }
+      .well.linked {
+        background: unset !important;
+        outline-color: #e6a43b !important;
+      }
+      header #undo {
+        max-width: 150px;
+      }
+      header .file {
+        display: none;
+      }
+      header .status {
+        font-size: 11px;
+      }
+      #recoveryStatus {
+        max-width: 180px;
+        font-size: 10px;
+      }
+      .metrics {
+        grid-template-columns: repeat(6, 1fr);
+      }
+      .review-panel details {
+        margin: 0;
+      }
+      .review-panel summary {
+        padding: 2px 0;
+      }
+      .review-panel details[open] > summary {
+        margin-bottom: 14px;
+      }
+      #recoveryBanner {
+        background: #fff2d6;
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 12px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      #identicalGroups button {
+        margin: 3px;
+      }
+      .instructions {
+        font-size: 11px;
+        max-width: 1000px;
+      }
+      @media (max-width: 1100px) {
+        .field-layout {
+          grid-template-columns: var(--source-width) 8px minmax(0, 1fr);
+        }
+        .metrics {
+          grid-template-columns: repeat(3, 1fr);
+        }
+      }
+      @media (max-width: 820px) {
+        .field-layout {
+          grid-template-columns: 1fr;
+        }
+        #panelDivider {
+          display: none;
+        }
+        .metrics {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .grid-wrap {
+          height: 400px;
+        }
+      }
+    </style>
+    <style>
+      .field-tile.bulk-selected {
+        outline: 2px solid #176ea5;
+        outline-offset: 2px;
+      }
+      .field-tile.bulk-selected.selected {
+        outline-color: #176ea5;
+        border-color: #e78625;
+      }
+    </style>
+  <style>
+.file-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:9px 22px;background:#fff;border-bottom:1px solid var(--line)}.file-bar label{display:flex;align-items:center;gap:7px;font-size:12px}.file-bar input[type=file]{font-size:11px;max-width:210px}.file-bar strong{font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#activeLayerSelect{max-width:240px}#nativeGaps{margin:10px 0 15px;font-size:12px}#nativeGaps .row{margin-top:10px}.export-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:15px;border-top:1px solid var(--line);padding-top:15px}.export-controls label{display:flex;align-items:center;gap:7px}.finding.passed{border-color:#2f8b64;background:#edf8f2}.layer-card{margin-bottom:10px}.layer-card label{margin:8px 0}.grid-wrap{height:calc(100vh - 510px);min-height:280px}.file-bar #loadStatus{max-width:300px;overflow-wrap:anywhere}
+</style><style>#exportWarnings{max-height:90vh;overflow:auto}#exportWarningList{max-height:40vh;overflow:auto;padding-right:15px}</style>
+<style>
+  header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); height: auto; min-height: 68px; padding-block: .6rem; }
+  .lab-logo { display: block; width: min(125px, 100%); height: 34px; object-fit: contain; object-position: left center; }
+  header .brand { grid-column: 2; min-width: 0; justify-content: center; }
+  header .header-actions { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: .35rem .7rem; flex-wrap: wrap; }
+  @media (max-width: 1100px) {
+    header .header-actions { grid-column: 1 / -1; }
+  }
+  .editor-version { color: #5f7481; font-size: .65em; font-weight: 400; white-space: nowrap; }
+  .editor-navigation { position: sticky; top: 0; z-index: 12; background: #fff; }
+  .page-history { display: flex; gap: .3rem; }
+  .file-bar > :is(.page-history, #activeFilename, #fieldSelect) { flex-shrink: 0; }
+  body.view-templates :is(#navContext, #experimentWarning, .file-bar > :not(.page-history)) { display: none; }
+  body.view-review #compareLegend { display: none; }
+  #compareLegend { display: flex; flex-wrap: wrap; gap: .35rem .85rem; font-size: .8rem; }
+  #compareLegend > span { display: inline-flex; align-items: center; overflow-wrap: anywhere; min-width: 0; }
+  .file-manager-actions { position: sticky; bottom: -22px; padding: .75rem 0; background: white; border-top: 1px solid var(--line); z-index: 1; }
+  #fileManager .file-manager-actions .primary:not(:disabled) { background: #165f94; border-color: #165f94; color: white; }
+  #targetScroll .slide { margin-bottom: 8px; }
+  .comparing .target-footer { bottom: max(30px, var(--floating-legend-height, 0px)); }
+  .help-text[popover] { position: fixed; inset: auto; margin: 0; width: 15rem; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; border: 0; background: #203847; color: #fff; padding: .55rem; border-radius: .35rem; font: 400 .8rem/1.45 system-ui, sans-serif; pointer-events: none; }
+  .review-slide-maps { max-width: 100%; }
+  .review-slide-maps canvas, .review-field-maps canvas { height: auto; }
+  .source-review-totals .table-scroll { height: auto; max-height: 14rem; }
+  .floating-legend { position: fixed; inset: auto 0 0; z-index: 20; max-height: 30dvh; overflow: auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .25rem 1.1rem; padding: .55rem .75rem; border-top: 1px solid var(--line); background: #fff; font-size: .85rem; }
+  .floating-legend > span { display: inline-flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+  #differenceLegend b { font-size: 1.12em; }
+  .import-template-options { display: grid; gap: .6rem; }
+  #importTemplateRoles { max-height: 40dvh; overflow: auto; }
+  #nameTemplateDialog { max-height: calc(100dvh - 16px); overflow: auto; }
+  @media (max-width: 650px) {
+    header { gap: .35rem .45rem; }
+    header .brand { gap: .35rem; }
+    header .mark { padding: .35rem; }
+    header h1 { font-size: .88rem; }
+    header .status { white-space: normal; }
+    .file-bar { padding-inline: .75rem; gap: .4rem; }
+    #activeFilename { max-width: 100%; overflow-wrap: anywhere; }
+  }
+  .import-template-options label { display: flex; flex-wrap: wrap; gap: .3rem .6rem; justify-content: space-between; overflow-wrap: anywhere; }
+</style></head>
+  <body>
+    <header>
+      <!-- LAB_LOGO -->
+      <div class="brand">
+        <span class="mark" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+        ></span>
+        <div>
+          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.06</small></h1>
+          
+        </div>
+      </div>
+      
+      <div class="file">
+        <strong>Untitled.fld</strong
+        ><span class="sub">Active layer: Untitled.fld</span>
+      </div>
+      <div class="header-actions">
+      <span id="editStatus" class="status" aria-live="polite"
+        >Sample unchanged</span
+      ><button id="undo" disabled title="Undo last gesture (⌘/Ctrl Z)">
+        ↶ Undo
+      </button>
+      </div>
+    </header>
+    <nav class="nav" aria-label="Editor views" role="tablist">
+      <button
+        id="targetTab"
+        class="tab active"
+        role="tab"
+        aria-selected="true"
+        aria-controls="targetView"
+      >
+        Target</button
+      ><button
+        id="fieldTab"
+        class="tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="fieldView"
+      >
+        Field</button
+      ><span class="context" id="navContext">Slide 1 / 4 · Field 1 / 16</span>
+    </nav>
+    <main class="main">
+      <section id="targetView" role="tabpanel" aria-labelledby="targetTab">
+        <div class="geometry">
+          <div class="geo-group">
+            <h3>Start point <span class="unit">µm</span></h3>
+            <label
+              >X / Left
+              <input id="startX" type="number" value="1625" step="25" /></label
+            ><label
+              >Y / Up <input id="startY" type="number" value="2000" step="25"
+            /></label>
+          </div>
+          <div class="geo-group">
+            <h3>Field gap <span class="unit">µm</span></h3>
+            <label
+              >X
+              <input
+                id="gapX"
+                type="number"
+                value="250"
+                min="0"
+                step="25" /></label
+            ><label
+              >Y <input id="gapY" type="number" value="9015" min="0" step="25"
+            /></label>
+          </div>
+          <div class="geo-group">
+            <h3>Target arrangement</h3>
+            <label
+              >Fields / slide
+              <input
+                id="fieldCount"
+                type="number"
+                value="4"
+                min="1"
+                max="4" /></label
+            ><label
+              >Slides
+              <input id="slideCount" type="number" value="4" min="1" max="4"
+            /></label>
+          </div>
+          <div class="geo-group">
+            <h3>Spots per field</h3>
+            <label
+              >Columns / second index
+              <input
+                id="cols"
+                type="number"
+                value="72"
+                min="1"
+                max="100" /></label
+            ><label
+              >Rows / first index
+              <input id="rows" type="number" value="72" min="1" max="100"
+            /></label>
+          </div>
+          <div class="geo-group">
+            <h3>Spot pitch <span class="unit">µm</span></h3>
+            <label
+              >X
+              <input
+                id="pitchX"
+                type="number"
+                value="250"
+                min="1"
+                step="10" /></label
+            ><label
+              >Y <input id="pitchY" type="number" value="300" min="1" step="10"
+            /></label>
+          </div>
+          <div class="geo-group">
+            <h3>Geometry preview</h3>
+            <div class="sub" style="max-width: 170px; line-height: 1.6">
+              Hidden fields and spots retain their assignments.<br />Physical
+              scale shown below.
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="target-bar">
+            <strong>Target overview</strong
+            ><label for="targetZoom">Zoom</label
+            ><input
+              id="targetZoom"
+              type="range"
+              min="5"
+              max="180"
+              value="100"
+            /><span id="targetZoomLabel" class="sub">100%</span
+            ><button
+              id="fitTarget"
+              title="Fit the selected slide; scroll to view the other slides"
+            >
+              Fit slide
+            </button><span id="targetHint" class="sub"></span>
+          </div>
+          <div class="target-scroll" id="targetScroll">
+            <div class="slides" id="slides"></div>
+          </div>
+          <div class="target-footer">
+            <strong id="targetSelection"></strong
+            ><span id="targetDimensions"></span><span id="targetCount"></span
+            ><span class="spacer"></span
+            ><button id="openField" class="primary">Edit field →</button>
+          </div>
+        </div>
+        <p class="instructions" id="geometrySummary"></p>
+      </section>
+      <section id="fieldView" role="tabpanel" aria-labelledby="fieldTab" hidden>
+        <div class="field-layout">
+          <div class="panel">
+            <div class="panel-title">
+              <h2>Source plate</h2>
+              <span class="muted">384 wells · Plate 1</span>
+            </div>
+            <div class="source-body">
+              <div class="plate-section">
+                <div class="plate-label">
+                  Select a source well · A–P across, 1–24 down
+                </div>
+                <div
+                  class="plate-grid"
+                  id="plate"
+                  role="group"
+                  aria-label="384-well source plate"
+                ></div>
+                <div class="plate-key">
+                  <span class="legend"><i></i>Assigned</span
+                  ><span class="legend"><i class="empty"></i>Unused</span>
+                </div>
+              </div>
+              <div class="assignment">
+                <div class="table-tools">
+                  <label for="tableFilter">Show</label
+                  ><select id="tableFilter">
+                    <option value="assigned">Assigned spots</option>
+                    <option value="all">All spots</option>
+                  </select>
+                </div>
+                <div class="table-scroll" id="tableScroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Position</th>
+                        <th>Source well</th>
+                        <th>Drops</th>
+                      </tr>
+                    </thead>
+                    <tbody id="assignmentRows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <div class="paint-panel">
+              <div class="row">
+                <label>Source well</label
+                ><span id="activeWell" class="well-name">1A1</span
+                ><span class="spacer"></span><label for="drops">Drops</label
+                ><input
+                  id="drops"
+                  type="number"
+                  value="1"
+                  min="1"
+                  max="999999"
+                  step="1"
+                />
+              </div>
+              <div class="row">
+                <button id="paintTool" class="active" aria-pressed="true">
+                  ● Paint</button
+                ><button id="eraseTool" aria-pressed="false">⌫ Erase</button
+                ><button id="selectTool" aria-pressed="false">↖ Select</button
+                ><span class="spacer"></span
+                ><span id="fieldCountSummary" class="sub"></span>
+              </div>
+              <div class="value-note">
+                This sample stores drop counts (Volume Entry: False). Values are
+                kept as loaded; no volume conversion is applied.
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="field-header">
+              <strong id="fieldTitle">Field 1</strong
+              ><select id="fieldSelect" aria-label="View field"></select
+              ><span class="spacer"></span
+              ><span id="fieldLocation" class="muted"
+                >Slide 1 · Position 1</span
+              >
+            </div>
+            <div class="field-actions">
+              <label for="fieldZoom">Zoom</label
+              ><input
+                id="fieldZoom"
+                type="range"
+                min="4"
+                max="22"
+                value="10"
+                step="1"
+              /><button id="fitField">Fit field</button
+              ><span class="spacer"></span
+              ><span class="legend"><i></i>Assigned</span
+              ><span class="legend"><i class="empty"></i>Empty</span>
+            </div>
+            <div class="grid-wrap" id="gridWrap">
+              <canvas
+                id="fieldCanvas"
+                aria-label="Field spot grid. Select a position in the assignment table for keyboard access."
+              ></canvas>
+            </div>
+            <div class="field-bottom">
+              <span id="hover">Select a well, then click or drag to paint.</span
+              ><span id="spotSummary">72 rows × 72 columns</span>
+            </div>
+          </div>
+        </div>
+        <p class="instructions">
+          Paint assigns the selected source well. Erase clears spots. Select
+          inspects a spot without editing. Each drag gesture has one undo step.
+        </p>
+      </section>
+    </main>
+    <footer>
+      <span id="footerStatus">16 fields · 4 slides · Sample edits only</span
+      ><span>Import &amp; .fld export disabled in this layout mockup</span>
+    </footer>
+    <div id="toast" hidden role="status"></div>
+    
+    
+    
+    
+    
+  <!-- APP_BUNDLE -->
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+  "id": "32plex-tmt",
+  "name": "32plex TMT",
+  "format": "cellenone-experiment-template-v1",
+  "reference": 1,
+  "files": [
+    {
+      "name": "0_DMSO_Moat_v5.fld",
+      "role": "moat"
+    },
+    {
+      "name": "1_DMSO.fld",
+      "role": "dmso"
+    },
+    {
+      "name": "2_Cells.fld",
+      "role": "cells"
+    },
+    {
+      "name": "3_Digest_v2.fld",
+      "role": "reagent"
+    },
+    {
+      "name": "4_TMT_v3.fld",
+      "role": "reagent"
+    },
+    {
+      "name": "5_Quench_v2.fld",
+      "role": "reagent"
+    },
+    {
+      "name": "6_Pickup.fld",
+      "role": "pickup"
+    }
+  ]
+}
