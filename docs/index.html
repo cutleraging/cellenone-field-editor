@@ -630,6 +630,8 @@
 
       [hidden] { display: none !important; }
       .startup-choices { display: grid; gap: .65rem; min-width: min(22rem, 70vw); }
+      .startup-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .8rem; }
+      .startup-heading h2 { margin: 0; }
       .startup-choice { display: flex; align-items: center; gap: .4rem; }
       .startup-choice > button { flex: 1; }
       .startup-choices button:not(.help-trigger) { text-align: left; }
@@ -652,7 +654,10 @@
       .comparing :is(.geometry, .clipboard-bar, .paint-panel, .find-bar, #panelDivider, .field-layout > .panel:first-child, #selectionInspector) { display: none; }
       .comparing .field-layout { display: block; }
       .comparing #gridWrap { height: calc(100vh - 315px); }
-      #spotSummary { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .4rem; }
+      #spotSummary { line-height: 1.5; }
+      .other-file-toggle { display: inline-flex; align-items: center; gap: .3rem; font-size: .85rem; }
+      .comparing .other-file-toggle { display: none; }
+      [data-comparison-blank-key] b { font-size: 1.15em; margin-inline-end: .25em; }
       #wellDragGhost { position: fixed; inset: 0; pointer-events: none; z-index: 35; }
       #wellDragGhost span { position: absolute; border: 1px solid #163951; border-radius: 50%; opacity: .85; }
       #plate .well-drop-target { outline: 2px solid #088066; }
@@ -827,7 +832,7 @@
         padding: 9px;
         background: #edf5fa;
       }
-      .find-bar input {
+      .find-bar #findValue {
         width: 160px;
       }
       .review-heading {
@@ -1185,7 +1190,7 @@
           ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
         ></span>
         <div>
-          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.08</small></h1>
+          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.08.1</small></h1>
           
         </div>
       </div>
@@ -4750,6 +4755,7 @@ const u4 = {
   table: false,
   width: 290,
   follow: true,
+  showOtherFileSpots: true,
   overTable: false,
   projectId: crypto.randomUUID(),
 };
@@ -5154,6 +5160,7 @@ function projectMetadata() {
     table: u4.table,
     width: u4.width,
     follow: u4.follow,
+    showOtherFileSpots: u4.showOtherFileSpots,
   };
 }
 function restoreMetadata(m) {
@@ -5169,6 +5176,7 @@ function restoreMetadata(m) {
     table: !!m.table,
     width: Number.isFinite(m.width) ? Math.max(260, Math.min(720, m.width)) : 290,
     follow: m.follow !== false,
+    showOtherFileSpots: m.showOtherFileSpots !== false,
   });
   $("followHover").checked = u4.follow;
   resizePanels();
@@ -6995,7 +7003,16 @@ const reviewSymbols = {
   occupied: { label: "Shared", symbol: "●", color: "#42556b" },
   additional: { label: "Additional", symbol: "■", color: "#007963" },
   lost: { label: "Lost", symbol: "×", color: "#ac320d" },
+  blank: { label: "Cell blank (DMSO only)", symbol: "○", color: "#ab6100" },
 };
+function reviewLegendItem({ label, symbol, color }) {
+  const item = document.createElement("span"), mark = document.createElement("b");
+  mark.textContent = symbol;
+  mark.style.color = color;
+  mark.setAttribute("aria-hidden", "true");
+  item.append(mark, " " + label);
+  return item;
+}
 function drawReviewMark(ctx, kind, x, y, size) {
   ctx.fillStyle = ctx.strokeStyle = reviewSymbols[kind].color;
   const half = size / 2;
@@ -7006,6 +7023,10 @@ function drawReviewMark(ctx, kind, x, y, size) {
       ctx.lineWidth = Math.max(.8, size * .24);
       ctx.moveTo(x - half, y - half); ctx.lineTo(x + half, y + half);
       ctx.moveTo(x + half, y - half); ctx.lineTo(x - half, y + half);
+      ctx.stroke();
+    } else if (kind === "blank") {
+      ctx.lineWidth = Math.max(.8, size * .19);
+      ctx.arc(x, y, half * .83, 0, 2 * Math.PI);
       ctx.stroke();
     } else {
       ctx.arc(x, y, half * .83, 0, 2 * Math.PI);
@@ -7037,6 +7058,9 @@ function drawReviewMap(map, geometry, width, label) {
 function differenceCounts(additional, lost) {
   return `${additional.toLocaleString()} additional · ${lost.toLocaleString()} lost`;
 }
+function cellSpotCounts(onDmso, additional, blanks) {
+  return `${onDmso.toLocaleString()} cell spots on DMSO · ${blanks.toLocaleString()} blank spots · ${(onDmso + additional).toLocaleString()} total cell spots`;
+}
 function mapCounts(map, compared) {
   return compared ? differenceCounts(map.additional.length, map.lost.length)
     : `${map.occupied.length.toLocaleString()} occupied`;
@@ -7050,9 +7074,13 @@ function renderStepMaps(card, step) {
   fieldsBox.dataset.reviewSection = step.id + ":fields";
   fieldsTitle.textContent = "Target fields";
   fieldsBox.append(fieldsTitle);
+  const showCellBlanks = step.compared && step.role === "cells";
   for (const [index, map] of step.maps.entries()) {
     const field = index + 1;
-    const summaryText = `Field ${field} · ${mapCounts(map, step.compared)}`;
+    const summaryText = `Field ${field} · ${mapCounts(map, step.compared)}` + (showCellBlanks
+      ? " · " + cellSpotCounts(map.occupied.length, map.additional.length, map.lost.length) : "");
+    const displayMap = showCellBlanks
+      ? { occupied: map.occupied, additional: map.additional, blank: map.lost } : map;
     if (index % geometry.fieldsX === 0) {
       const slide = document.createElement("div");
       slide.className = "review-slide-maps";
@@ -7064,7 +7092,7 @@ function renderStepMaps(card, step) {
     const thumb = document.createElement("figure");
     const caption = document.createElement("figcaption");
     caption.textContent = String(field);
-    thumb.append(drawReviewMap(map, geometry, 148, summaryText), caption);
+    thumb.append(drawReviewMap(displayMap, geometry, 148, summaryText), caption);
     overview.lastElementChild.append(thumb);
     const details = document.createElement("details"), summary = document.createElement("summary");
     summary.textContent = summaryText;
@@ -7074,7 +7102,9 @@ function renderStepMaps(card, step) {
     controls.className = "row";
     for (const [text, keys] of [["Select additional", map.additional], ["Select lost", map.lost]]) {
       if (!step.compared) continue;
-      const button = templateButton(text, (event) => showExperimentPositions(step.id, field, keys, { map, trigger: event.currentTarget }));
+      const button = templateButton(text, (event) => showExperimentPositions(step.id, field, keys, {
+        map: displayMap, trigger: event.currentTarget,
+      }));
       button.dataset.differenceSelection = "";
       button.dataset.hasPositions = String(keys.length > 0);
       button.disabled = !keys.length || experimentResult?.revision !== app.experimentRevision;
@@ -7083,7 +7113,7 @@ function renderStepMaps(card, step) {
     details.append(controls);
     details.addEventListener("toggle", () => {
       if (details.open && !details.querySelector("canvas"))
-        details.append(drawReviewMap(map, geometry, Math.min(480, Math.max(240, geometry.cols * 5)), summaryText));
+        details.append(drawReviewMap(displayMap, geometry, Math.min(480, Math.max(240, geometry.cols * 5)), summaryText));
     });
     fieldsBox.append(details);
   }
@@ -7111,7 +7141,12 @@ function renderExperimentReview() {
     : !experimentResult ? "Run checks to compare positions." : !referenceId ? "Select a DMSO reference to compare positions."
     : "";
   const output = $("experimentResults");
-  if (!experimentResult) { output.replaceChildren(); displayedExperimentResult = null; return; }
+  if (!experimentResult) {
+    output.replaceChildren();
+    displayedExperimentResult = null;
+    syncDifferenceLegend();
+    return;
+  }
   if (stale) {
     output.querySelectorAll("[data-difference-selection]").forEach((button) => { button.disabled = true; });
   }
@@ -7159,15 +7194,18 @@ function renderExperimentReview() {
       addFinding(card, step, `${FieldExperiment.roles[step.role]} position map · exempt from DMSO coverage.`);
     if (step.compared) {
       const totals = step.maps.reduce((sum, map) => ({
+        occupied: sum.occupied + map.occupied.length,
         additional: sum.additional + map.additional.length,
         lost: sum.lost + map.lost.length,
-      }), { additional: 0, lost: 0 });
+      }), { occupied: 0, additional: 0, lost: 0 });
+      if (step.role === "cells") addFinding(card, step, cellSpotCounts(totals.occupied, totals.additional, totals.lost));
       addFinding(card, step, differenceCounts(totals.additional, totals.lost));
     }
     renderStepMaps(card, step);
     results.append(card);
   }
   output.replaceChildren(results);
+  syncDifferenceLegend();
 }
 
 $("reviewTab").insertAdjacentHTML("afterend", '<button id="templatesTab" class="tab" role="tab" aria-controls="templatesView" aria-selected="false">Templates</button>');
@@ -7193,7 +7231,10 @@ document.querySelector("main").insertAdjacentHTML("beforeend", `
 </section>`);
 document.body.insertAdjacentHTML("beforeend", `
 <dialog id="startupDialog" aria-labelledby="startupTitle">
-  <h2 id="startupTitle">Start a Field Editor session</h2>
+  <div class="startup-heading">
+    <button id="returnToSession" aria-label="Esc, return to current session" aria-keyshortcuts="Escape" hidden>Esc</button>
+    <h2 id="startupTitle">Start a Field Editor session</h2>
+  </div>
   <div class="startup-choices">
     <button id="newBlank">New blank file</button>
     <button id="startupFiles">Open .fld files</button>
@@ -7201,7 +7242,6 @@ document.body.insertAdjacentHTML("beforeend", `
     <input id="savedSessionFile" type="file" accept=".json,application/json" hidden>
     <button id="startupTemplates">Open experiment template</button>
     <button id="restoreLocal" hidden>Resume previous session</button>
-    <button id="returnToSession" hidden>Return to current session</button>
   </div>
   <div id="sessionDownloads" class="row" hidden>
     <button id="saveSession">Save current session</button>
@@ -7717,6 +7757,7 @@ function addHelp(control, description) {
 const helpText = {
   newBlank: "Start with the native AllCells geometry and no source assignments.",
   startupFiles: "Load one file or select several files together. Each becomes an independent layer.",
+  openSavedSession: "Reopen the project JSON downloaded through Session → Save current session. It restores your loaded field files, edits, and settings.",
   startupTemplates: "Open a saved setup with its files, step roles, and expected DMSO coverage.",
   openTemplate: "Open editable copies of all files in this folder.",
   saveTemplate: "Save a snapshot of the current layouts and DMSO coverage as a new template.",
@@ -7781,6 +7822,32 @@ function spotMembers(layers, slot) {
 function compareLayers() {
   return alignedLayers().filter((layer) => app.compareIds.has(layer.id));
 }
+function comparisonBlankReference(layers) {
+  const reference = resolveReference(app.layers);
+  return layers.some(({ id }) => id === reference) &&
+    layers.some(({ id, role }) => id !== reference && role === "cells") ? reference : null;
+}
+function comparisonBlanks(spots, reference) {
+  const blanks = new Set();
+  if (reference) for (const [key, members] of spots)
+    if (members.some(({ layer }) => layer.id === reference) &&
+        !members.some(({ layer }) => layer.id !== reference && layer.role === "cells"))
+      blanks.add(key);
+  return blanks;
+}
+function drawComparisonBlanks(chart, keys, dx, dy, left = 0, top = 0) {
+  if (!keys.size) return;
+  const ctx = chart.getContext("2d");
+  ctx.save();
+  for (const key of keys) {
+    const [row, col] = keyParts(key);
+    drawReviewMark(ctx, "blank", left + (col - .5) * dx, top + (row - .5) * dy, Math.min(dx, dy));
+  }
+  ctx.restore();
+}
+function updateComparisonBlankLegend(reference) {
+  for (const item of document.querySelectorAll("[data-comparison-blank-key]")) item.hidden = !reference;
+}
 function setComparison(idsToCompare = []) {
   app.compareIds = new Set(idsToCompare);
   document.body.classList.toggle("comparing", app.compareIds.size > 0);
@@ -7792,11 +7859,17 @@ function setComparison(idsToCompare = []) {
   updateFileUI();
   const legend = $("compareLegend");
   legend.hidden = !app.compareIds.size;
-  const items = compareLayers().map((layer) => {
+  const layers = compareLayers();
+  const items = layers.map((layer) => {
     const item = document.createElement("span");
     item.append(fileSwatch(layer), layer.name);
     return item;
   });
+  if (layers.length) {
+    const blankKey = reviewLegendItem(reviewSymbols.blank);
+    blankKey.dataset.comparisonBlankKey = "";
+    items.push(blankKey);
+  }
   legend.replaceChildren(...items);
   $("targetCompareLegend")?.replaceChildren(...items.map((item) => item.cloneNode(true)));
   refresh();
@@ -8024,6 +8097,11 @@ function showSpotPopup(key, members, pointer, pinned = false) {
     line.append(fileSwatch(layer), name, info);
     return line;
   }));
+  if (comparedBlankSpots.has(key)) {
+    const note = document.createElement("div");
+    note.textContent = "Blank spot · DMSO present, no cell dispense.";
+    heading.after(note);
+  }
   if (pinned) {
     const close = templateButton("Close", hideSpotPopup);
     popup.append(close);
@@ -8040,18 +8118,25 @@ function showSpotPopup(key, members, pointer, pinned = false) {
 function setFieldLegend() {
   const legend = $("spotSummary");
   legend.hidden = app.compareIds.size > 0;
-  legend.textContent = "● One well · ◕ Multiple wells · 🌈 More than 10 wells · □ Assigned in another file";
+  legend.textContent = "● One well · ◕ Multiple wells · 🌈 More than 10 wells";
 }
 const drawBeforeFileComparison = drawField;
-let otherFileSpots = new Map();
+let otherFileSpots = new Map(), comparedBlankSpots = new Set();
 drawField = () => {
   if (!currentLayer()) return;
-  comparedSpots = app.compareIds.size ? spotMembers(compareLayers(), state.field) : null;
+  const layers = app.compareIds.size ? compareLayers() : [];
+  const reference = comparisonBlankReference(layers);
+  comparedSpots = app.compareIds.size ? spotMembers(layers, state.field) : null;
+  comparedBlankSpots = comparisonBlanks(comparedSpots, reference);
+  updateComparisonBlankLegend(reference);
   drawBeforeFileComparison();
-  otherFileSpots = comparedSpots ? new Map() : spotMembers(
-    alignedLayers().filter((l) => l !== currentLayer()), state.field);
-  if (!comparedSpots) {
-    const ctx = canvas.getContext("2d"), zoom = +$("fieldZoom").value;
+  const zoom = +$("fieldZoom").value;
+  $("fieldOtherFileSpots").checked = u4.showOtherFileSpots;
+  otherFileSpots = new Map();
+  if (comparedSpots) drawComparisonBlanks(canvas, comparedBlankSpots, zoom, zoom, 40, 34);
+  else if (u4.showOtherFileSpots) {
+    otherFileSpots = spotMembers(alignedLayers().filter((l) => l !== currentLayer()), state.field);
+    const ctx = canvas.getContext("2d");
     ctx.strokeStyle = "#647e91";
     ctx.lineWidth = 1;
     for (const key of otherFileSpots.keys()) {
@@ -8065,10 +8150,15 @@ drawField = () => {
 const targetBeforeFileComparison = renderTarget;
 renderTarget = () => {
   if (!currentLayer()) return;
+  const layers = app.compareIds.size ? compareLayers() : [];
+  const reference = comparisonBlankReference(layers);
   targetComparisonSpots = app.compareIds.size
-    ? new Map(ids().map((slot) => [slot, spotMembers(compareLayers(), slot)])) : null;
+    ? new Map(ids().map((slot) => [slot, spotMembers(layers, slot)])) : null;
+  updateComparisonBlankLegend(reference);
   targetBeforeFileComparison();
+  $("targetOtherFileSpots").checked = u4.showOtherFileSpots;
   if (!targetComparisonSpots) {
+    if (!u4.showOtherFileSpots) return;
     const others = alignedLayers().filter((layer) => layer !== currentLayer());
     if (!others.length) return;
     const g = geo();
@@ -8085,12 +8175,18 @@ renderTarget = () => {
     }
     return;
   }
+  const g = geo();
+  let selectedBlankCount = 0;
   for (const tile of $("slides").querySelectorAll(".field-tile")) {
     const slot = +tile.dataset.field;
-    const count = targetComparisonSpots.get(slot).size;
+    const spots = targetComparisonSpots.get(slot), count = spots.size;
+    const blanks = comparisonBlanks(spots, reference), chart = tile.querySelector("canvas");
+    drawComparisonBlanks(chart, blanks, chart.width / g.cols, chart.height / g.rows);
+    if (slot === state.field) selectedBlankCount = blanks.size;
     tile.onclick = () => selectField(slot);
     tile.oncontextmenu = (event) => event.preventDefault();
-    tile.title = `Slide ${Math.floor(slot / 4) + 1}, Field ${nativeNumber(slot)} · ${count} occupied positions in comparison`;
+    tile.title = `Slide ${Math.floor(slot / 4) + 1}, Field ${nativeNumber(slot)} · ${count} occupied positions in comparison` +
+      (reference ? ` · ${blanks.size} blank spots` : "");
     const heading = tile.querySelector(".tile-head");
     heading.firstChild.textContent = "Field " + nativeNumber(slot);
     if (heading.children[1]) heading.children[1].textContent = count + " spots";
@@ -8099,7 +8195,8 @@ renderTarget = () => {
     label.oncontextmenu = (event) => event.preventDefault();
   });
   $("targetHint").textContent = "Select a field to inspect the overlapping spots.";
-  $("targetCount").textContent = targetComparisonSpots.get(state.field)?.size + " occupied positions";
+  $("targetCount").textContent = targetComparisonSpots.get(state.field)?.size + " occupied positions" +
+    (reference ? ` · ${selectedBlankCount} blank spots` : "");
 };
 const statusBeforeComparison = updateStatus;
 updateStatus = () => {
@@ -8136,7 +8233,7 @@ for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", 
     if (type !== "pointerup" || event.button !== 0) return;
     const position = hit(event), members = position && comparedSpots?.get(position.key);
     if (!members?.length) hideSpotPopup();
-    else if (members.length === 1) openFileForEditing(members[0].layer.id, position.key);
+    else if (members.length === 1 && !comparedBlankSpots.has(position.key)) openFileForEditing(members[0].layer.id, position.key);
     else showSpotPopup(position.key, members, event, true);
   }, true);
 window.addEventListener("keydown", (event) => {
@@ -8171,6 +8268,19 @@ for (const [direction, perform] of [["undo", undo], ["redo", redo]]) {
 
 document.querySelector(".field-actions").querySelectorAll(".legend").forEach((element) => element.remove());
 document.querySelector(".find-bar .sub")?.remove();
+const findBar = document.querySelector(".find-bar");
+$("spotSummary").classList.add("sub");
+findBar.append($("spotSummary"));
+for (const [id, row] of [["fieldOtherFileSpots", findBar], ["targetOtherFileSpots", document.querySelector(".target-bar")]]) {
+  row.insertAdjacentHTML("beforeend", `<label class="other-file-toggle" title="Outline spots used by another aligned file where this file has no assignment."><input id="${id}" type="checkbox"> <span aria-hidden="true">□</span> Show other-file spots</label>`);
+  $(id).onchange = (event) => {
+    u4.showOtherFileSpots = event.target.checked;
+    hideSpotPopup();
+    drawField();
+    renderTarget();
+    scheduleRecovery();
+  };
+}
 document.querySelector("#fieldView > .instructions").remove();
 $("selectionSummary").hidden = true;
 $("selectionStatus").hidden = true;
@@ -8220,7 +8330,7 @@ canvas.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === " ") {
     const key = keys.includes(keyboardSpot) ? keyboardSpot : keys[0];
     const members = comparedSpots.get(key);
-    if (members.length === 1) openFileForEditing(members[0].layer.id, key);
+    if (members.length === 1 && !comparedBlankSpots.has(key)) openFileForEditing(members[0].layer.id, key);
     else {
       const rect = canvas.getBoundingClientRect();
       showSpotPopup(key, members, { clientX: Math.max(0, rect.left + 35), clientY: Math.max(0, rect.top + 20) }, true);
@@ -8387,12 +8497,9 @@ differenceLegend.id = "differenceLegend";
 differenceLegend.className = "floating-legend";
 differenceLegend.setAttribute("aria-label", "Position differences");
 differenceLegend.hidden = true;
-for (const { label, symbol, color } of Object.values(reviewSymbols)) {
-  const item = document.createElement("span"), mark = document.createElement("b");
-  mark.textContent = symbol;
-  mark.style.color = color;
-  mark.setAttribute("aria-hidden", "true");
-  item.append(mark, " " + label);
+for (const [kind, symbol] of Object.entries(reviewSymbols)) {
+  const item = reviewLegendItem(symbol);
+  item.dataset.reviewSymbol = kind;
   differenceLegend.append(item);
 }
 const targetCompareLegend = document.createElement("aside");
@@ -8411,8 +8518,11 @@ function currentDifferenceInspection() {
 }
 function syncDifferenceLegend() {
   if (!$("differenceLegend")) return;
-  const inspecting = state.tab === "field" && !!currentDifferenceInspection();
+  const inspection = state.tab === "field" ? currentDifferenceInspection() : null;
+  const inspecting = !!inspection;
   differenceLegend.hidden = !inspecting && (state.tab !== "review" || $("reviewScope").value !== "experiment");
+  differenceLegend.querySelector('[data-review-symbol="blank"]').hidden = inspection
+    ? !inspection.map.blank : !experimentResult?.review.steps.some((step) => step.compared && step.role === "cells");
   $("spotSummary").hidden = inspecting || app.compareIds.size > 0;
   targetCompareLegend.hidden = state.tab !== "target" || !app.compareIds.size;
   const height = differenceLegend.offsetHeight + targetCompareLegend.offsetHeight;

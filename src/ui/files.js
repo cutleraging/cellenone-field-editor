@@ -37,6 +37,32 @@ function spotMembers(layers, slot) {
 function compareLayers() {
   return alignedLayers().filter((layer) => app.compareIds.has(layer.id));
 }
+function comparisonBlankReference(layers) {
+  const reference = resolveReference(app.layers);
+  return layers.some(({ id }) => id === reference) &&
+    layers.some(({ id, role }) => id !== reference && role === "cells") ? reference : null;
+}
+function comparisonBlanks(spots, reference) {
+  const blanks = new Set();
+  if (reference) for (const [key, members] of spots)
+    if (members.some(({ layer }) => layer.id === reference) &&
+        !members.some(({ layer }) => layer.id !== reference && layer.role === "cells"))
+      blanks.add(key);
+  return blanks;
+}
+function drawComparisonBlanks(chart, keys, dx, dy, left = 0, top = 0) {
+  if (!keys.size) return;
+  const ctx = chart.getContext("2d");
+  ctx.save();
+  for (const key of keys) {
+    const [row, col] = keyParts(key);
+    drawReviewMark(ctx, "blank", left + (col - .5) * dx, top + (row - .5) * dy, Math.min(dx, dy));
+  }
+  ctx.restore();
+}
+function updateComparisonBlankLegend(reference) {
+  for (const item of document.querySelectorAll("[data-comparison-blank-key]")) item.hidden = !reference;
+}
 function setComparison(idsToCompare = []) {
   app.compareIds = new Set(idsToCompare);
   document.body.classList.toggle("comparing", app.compareIds.size > 0);
@@ -48,11 +74,17 @@ function setComparison(idsToCompare = []) {
   updateFileUI();
   const legend = $("compareLegend");
   legend.hidden = !app.compareIds.size;
-  const items = compareLayers().map((layer) => {
+  const layers = compareLayers();
+  const items = layers.map((layer) => {
     const item = document.createElement("span");
     item.append(fileSwatch(layer), layer.name);
     return item;
   });
+  if (layers.length) {
+    const blankKey = reviewLegendItem(reviewSymbols.blank);
+    blankKey.dataset.comparisonBlankKey = "";
+    items.push(blankKey);
+  }
   legend.replaceChildren(...items);
   $("targetCompareLegend")?.replaceChildren(...items.map((item) => item.cloneNode(true)));
   refresh();
@@ -280,6 +312,11 @@ function showSpotPopup(key, members, pointer, pinned = false) {
     line.append(fileSwatch(layer), name, info);
     return line;
   }));
+  if (comparedBlankSpots.has(key)) {
+    const note = document.createElement("div");
+    note.textContent = "Blank spot · DMSO present, no cell dispense.";
+    heading.after(note);
+  }
   if (pinned) {
     const close = templateButton("Close", hideSpotPopup);
     popup.append(close);
@@ -296,18 +333,25 @@ function showSpotPopup(key, members, pointer, pinned = false) {
 function setFieldLegend() {
   const legend = $("spotSummary");
   legend.hidden = app.compareIds.size > 0;
-  legend.textContent = "● One well · ◕ Multiple wells · 🌈 More than 10 wells · □ Assigned in another file";
+  legend.textContent = "● One well · ◕ Multiple wells · 🌈 More than 10 wells";
 }
 const drawBeforeFileComparison = drawField;
-let otherFileSpots = new Map();
+let otherFileSpots = new Map(), comparedBlankSpots = new Set();
 drawField = () => {
   if (!currentLayer()) return;
-  comparedSpots = app.compareIds.size ? spotMembers(compareLayers(), state.field) : null;
+  const layers = app.compareIds.size ? compareLayers() : [];
+  const reference = comparisonBlankReference(layers);
+  comparedSpots = app.compareIds.size ? spotMembers(layers, state.field) : null;
+  comparedBlankSpots = comparisonBlanks(comparedSpots, reference);
+  updateComparisonBlankLegend(reference);
   drawBeforeFileComparison();
-  otherFileSpots = comparedSpots ? new Map() : spotMembers(
-    alignedLayers().filter((l) => l !== currentLayer()), state.field);
-  if (!comparedSpots) {
-    const ctx = canvas.getContext("2d"), zoom = +$("fieldZoom").value;
+  const zoom = +$("fieldZoom").value;
+  $("fieldOtherFileSpots").checked = u4.showOtherFileSpots;
+  otherFileSpots = new Map();
+  if (comparedSpots) drawComparisonBlanks(canvas, comparedBlankSpots, zoom, zoom, 40, 34);
+  else if (u4.showOtherFileSpots) {
+    otherFileSpots = spotMembers(alignedLayers().filter((l) => l !== currentLayer()), state.field);
+    const ctx = canvas.getContext("2d");
     ctx.strokeStyle = "#647e91";
     ctx.lineWidth = 1;
     for (const key of otherFileSpots.keys()) {
@@ -321,10 +365,15 @@ drawField = () => {
 const targetBeforeFileComparison = renderTarget;
 renderTarget = () => {
   if (!currentLayer()) return;
+  const layers = app.compareIds.size ? compareLayers() : [];
+  const reference = comparisonBlankReference(layers);
   targetComparisonSpots = app.compareIds.size
-    ? new Map(ids().map((slot) => [slot, spotMembers(compareLayers(), slot)])) : null;
+    ? new Map(ids().map((slot) => [slot, spotMembers(layers, slot)])) : null;
+  updateComparisonBlankLegend(reference);
   targetBeforeFileComparison();
+  $("targetOtherFileSpots").checked = u4.showOtherFileSpots;
   if (!targetComparisonSpots) {
+    if (!u4.showOtherFileSpots) return;
     const others = alignedLayers().filter((layer) => layer !== currentLayer());
     if (!others.length) return;
     const g = geo();
@@ -341,12 +390,18 @@ renderTarget = () => {
     }
     return;
   }
+  const g = geo();
+  let selectedBlankCount = 0;
   for (const tile of $("slides").querySelectorAll(".field-tile")) {
     const slot = +tile.dataset.field;
-    const count = targetComparisonSpots.get(slot).size;
+    const spots = targetComparisonSpots.get(slot), count = spots.size;
+    const blanks = comparisonBlanks(spots, reference), chart = tile.querySelector("canvas");
+    drawComparisonBlanks(chart, blanks, chart.width / g.cols, chart.height / g.rows);
+    if (slot === state.field) selectedBlankCount = blanks.size;
     tile.onclick = () => selectField(slot);
     tile.oncontextmenu = (event) => event.preventDefault();
-    tile.title = `Slide ${Math.floor(slot / 4) + 1}, Field ${nativeNumber(slot)} · ${count} occupied positions in comparison`;
+    tile.title = `Slide ${Math.floor(slot / 4) + 1}, Field ${nativeNumber(slot)} · ${count} occupied positions in comparison` +
+      (reference ? ` · ${blanks.size} blank spots` : "");
     const heading = tile.querySelector(".tile-head");
     heading.firstChild.textContent = "Field " + nativeNumber(slot);
     if (heading.children[1]) heading.children[1].textContent = count + " spots";
@@ -355,7 +410,8 @@ renderTarget = () => {
     label.oncontextmenu = (event) => event.preventDefault();
   });
   $("targetHint").textContent = "Select a field to inspect the overlapping spots.";
-  $("targetCount").textContent = targetComparisonSpots.get(state.field)?.size + " occupied positions";
+  $("targetCount").textContent = targetComparisonSpots.get(state.field)?.size + " occupied positions" +
+    (reference ? ` · ${selectedBlankCount} blank spots` : "");
 };
 const statusBeforeComparison = updateStatus;
 updateStatus = () => {
@@ -392,7 +448,7 @@ for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", 
     if (type !== "pointerup" || event.button !== 0) return;
     const position = hit(event), members = position && comparedSpots?.get(position.key);
     if (!members?.length) hideSpotPopup();
-    else if (members.length === 1) openFileForEditing(members[0].layer.id, position.key);
+    else if (members.length === 1 && !comparedBlankSpots.has(position.key)) openFileForEditing(members[0].layer.id, position.key);
     else showSpotPopup(position.key, members, event, true);
   }, true);
 window.addEventListener("keydown", (event) => {
@@ -427,6 +483,19 @@ for (const [direction, perform] of [["undo", undo], ["redo", redo]]) {
 
 document.querySelector(".field-actions").querySelectorAll(".legend").forEach((element) => element.remove());
 document.querySelector(".find-bar .sub")?.remove();
+const findBar = document.querySelector(".find-bar");
+$("spotSummary").classList.add("sub");
+findBar.append($("spotSummary"));
+for (const [id, row] of [["fieldOtherFileSpots", findBar], ["targetOtherFileSpots", document.querySelector(".target-bar")]]) {
+  row.insertAdjacentHTML("beforeend", `<label class="other-file-toggle" title="Outline spots used by another aligned file where this file has no assignment."><input id="${id}" type="checkbox"> <span aria-hidden="true">□</span> Show other-file spots</label>`);
+  $(id).onchange = (event) => {
+    u4.showOtherFileSpots = event.target.checked;
+    hideSpotPopup();
+    drawField();
+    renderTarget();
+    scheduleRecovery();
+  };
+}
 document.querySelector("#fieldView > .instructions").remove();
 $("selectionSummary").hidden = true;
 $("selectionStatus").hidden = true;
@@ -476,7 +545,7 @@ canvas.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === " ") {
     const key = keys.includes(keyboardSpot) ? keyboardSpot : keys[0];
     const members = comparedSpots.get(key);
-    if (members.length === 1) openFileForEditing(members[0].layer.id, key);
+    if (members.length === 1 && !comparedBlankSpots.has(key)) openFileForEditing(members[0].layer.id, key);
     else {
       const rect = canvas.getBoundingClientRect();
       showSpotPopup(key, members, { clientX: Math.max(0, rect.left + 35), clientY: Math.max(0, rect.top + 20) }, true);

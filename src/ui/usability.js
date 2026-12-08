@@ -6,6 +6,7 @@ const u4 = {
   table: false,
   width: 290,
   follow: true,
+  showOtherFileSpots: true,
   overTable: false,
   projectId: crypto.randomUUID(),
 };
@@ -410,6 +411,7 @@ function projectMetadata() {
     table: u4.table,
     width: u4.width,
     follow: u4.follow,
+    showOtherFileSpots: u4.showOtherFileSpots,
   };
 }
 function restoreMetadata(m) {
@@ -425,6 +427,7 @@ function restoreMetadata(m) {
     table: !!m.table,
     width: Number.isFinite(m.width) ? Math.max(260, Math.min(720, m.width)) : 290,
     follow: m.follow !== false,
+    showOtherFileSpots: m.showOtherFileSpots !== false,
   });
   $("followHover").checked = u4.follow;
   resizePanels();

@@ -630,6 +630,8 @@
 
       [hidden] { display: none !important; }
       .startup-choices { display: grid; gap: .65rem; min-width: min(22rem, 70vw); }
+      .startup-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .8rem; }
+      .startup-heading h2 { margin: 0; }
       .startup-choice { display: flex; align-items: center; gap: .4rem; }
       .startup-choice > button { flex: 1; }
       .startup-choices button:not(.help-trigger) { text-align: left; }
@@ -652,7 +654,10 @@
       .comparing :is(.geometry, .clipboard-bar, .paint-panel, .find-bar, #panelDivider, .field-layout > .panel:first-child, #selectionInspector) { display: none; }
       .comparing .field-layout { display: block; }
       .comparing #gridWrap { height: calc(100vh - 315px); }
-      #spotSummary { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .4rem; }
+      #spotSummary { line-height: 1.5; }
+      .other-file-toggle { display: inline-flex; align-items: center; gap: .3rem; font-size: .85rem; }
+      .comparing .other-file-toggle { display: none; }
+      [data-comparison-blank-key] b { font-size: 1.15em; margin-inline-end: .25em; }
       #wellDragGhost { position: fixed; inset: 0; pointer-events: none; z-index: 35; }
       #wellDragGhost span { position: absolute; border: 1px solid #163951; border-radius: 50%; opacity: .85; }
       #plate .well-drop-target { outline: 2px solid #088066; }
@@ -827,7 +832,7 @@
         padding: 9px;
         background: #edf5fa;
       }
-      .find-bar input {
+      .find-bar #findValue {
         width: 160px;
       }
       .review-heading {
@@ -1185,7 +1190,7 @@
           ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
         ></span>
         <div>
-          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.08</small></h1>
+          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.08.1</small></h1>
           
         </div>
       </div>

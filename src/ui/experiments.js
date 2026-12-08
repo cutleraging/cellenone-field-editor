@@ -262,7 +262,16 @@ const reviewSymbols = {
   occupied: { label: "Shared", symbol: "●", color: "#42556b" },
   additional: { label: "Additional", symbol: "■", color: "#007963" },
   lost: { label: "Lost", symbol: "×", color: "#ac320d" },
+  blank: { label: "Cell blank (DMSO only)", symbol: "○", color: "#ab6100" },
 };
+function reviewLegendItem({ label, symbol, color }) {
+  const item = document.createElement("span"), mark = document.createElement("b");
+  mark.textContent = symbol;
+  mark.style.color = color;
+  mark.setAttribute("aria-hidden", "true");
+  item.append(mark, " " + label);
+  return item;
+}
 function drawReviewMark(ctx, kind, x, y, size) {
   ctx.fillStyle = ctx.strokeStyle = reviewSymbols[kind].color;
   const half = size / 2;
@@ -273,6 +282,10 @@ function drawReviewMark(ctx, kind, x, y, size) {
       ctx.lineWidth = Math.max(.8, size * .24);
       ctx.moveTo(x - half, y - half); ctx.lineTo(x + half, y + half);
       ctx.moveTo(x + half, y - half); ctx.lineTo(x - half, y + half);
+      ctx.stroke();
+    } else if (kind === "blank") {
+      ctx.lineWidth = Math.max(.8, size * .19);
+      ctx.arc(x, y, half * .83, 0, 2 * Math.PI);
       ctx.stroke();
     } else {
       ctx.arc(x, y, half * .83, 0, 2 * Math.PI);
@@ -304,6 +317,9 @@ function drawReviewMap(map, geometry, width, label) {
 function differenceCounts(additional, lost) {
   return `${additional.toLocaleString()} additional · ${lost.toLocaleString()} lost`;
 }
+function cellSpotCounts(onDmso, additional, blanks) {
+  return `${onDmso.toLocaleString()} cell spots on DMSO · ${blanks.toLocaleString()} blank spots · ${(onDmso + additional).toLocaleString()} total cell spots`;
+}
 function mapCounts(map, compared) {
   return compared ? differenceCounts(map.additional.length, map.lost.length)
     : `${map.occupied.length.toLocaleString()} occupied`;
@@ -317,9 +333,13 @@ function renderStepMaps(card, step) {
   fieldsBox.dataset.reviewSection = step.id + ":fields";
   fieldsTitle.textContent = "Target fields";
   fieldsBox.append(fieldsTitle);
+  const showCellBlanks = step.compared && step.role === "cells";
   for (const [index, map] of step.maps.entries()) {
     const field = index + 1;
-    const summaryText = `Field ${field} · ${mapCounts(map, step.compared)}`;
+    const summaryText = `Field ${field} · ${mapCounts(map, step.compared)}` + (showCellBlanks
+      ? " · " + cellSpotCounts(map.occupied.length, map.additional.length, map.lost.length) : "");
+    const displayMap = showCellBlanks
+      ? { occupied: map.occupied, additional: map.additional, blank: map.lost } : map;
     if (index % geometry.fieldsX === 0) {
       const slide = document.createElement("div");
       slide.className = "review-slide-maps";
@@ -331,7 +351,7 @@ function renderStepMaps(card, step) {
     const thumb = document.createElement("figure");
     const caption = document.createElement("figcaption");
     caption.textContent = String(field);
-    thumb.append(drawReviewMap(map, geometry, 148, summaryText), caption);
+    thumb.append(drawReviewMap(displayMap, geometry, 148, summaryText), caption);
     overview.lastElementChild.append(thumb);
     const details = document.createElement("details"), summary = document.createElement("summary");
     summary.textContent = summaryText;
@@ -341,7 +361,9 @@ function renderStepMaps(card, step) {
     controls.className = "row";
     for (const [text, keys] of [["Select additional", map.additional], ["Select lost", map.lost]]) {
       if (!step.compared) continue;
-      const button = templateButton(text, (event) => showExperimentPositions(step.id, field, keys, { map, trigger: event.currentTarget }));
+      const button = templateButton(text, (event) => showExperimentPositions(step.id, field, keys, {
+        map: displayMap, trigger: event.currentTarget,
+      }));
       button.dataset.differenceSelection = "";
       button.dataset.hasPositions = String(keys.length > 0);
       button.disabled = !keys.length || experimentResult?.revision !== app.experimentRevision;
@@ -350,7 +372,7 @@ function renderStepMaps(card, step) {
     details.append(controls);
     details.addEventListener("toggle", () => {
       if (details.open && !details.querySelector("canvas"))
-        details.append(drawReviewMap(map, geometry, Math.min(480, Math.max(240, geometry.cols * 5)), summaryText));
+        details.append(drawReviewMap(displayMap, geometry, Math.min(480, Math.max(240, geometry.cols * 5)), summaryText));
     });
     fieldsBox.append(details);
   }
@@ -378,7 +400,12 @@ function renderExperimentReview() {
     : !experimentResult ? "Run checks to compare positions." : !referenceId ? "Select a DMSO reference to compare positions."
     : "";
   const output = $("experimentResults");
-  if (!experimentResult) { output.replaceChildren(); displayedExperimentResult = null; return; }
+  if (!experimentResult) {
+    output.replaceChildren();
+    displayedExperimentResult = null;
+    syncDifferenceLegend();
+    return;
+  }
   if (stale) {
     output.querySelectorAll("[data-difference-selection]").forEach((button) => { button.disabled = true; });
   }
@@ -426,15 +453,18 @@ function renderExperimentReview() {
       addFinding(card, step, `${FieldExperiment.roles[step.role]} position map · exempt from DMSO coverage.`);
     if (step.compared) {
       const totals = step.maps.reduce((sum, map) => ({
+        occupied: sum.occupied + map.occupied.length,
         additional: sum.additional + map.additional.length,
         lost: sum.lost + map.lost.length,
-      }), { additional: 0, lost: 0 });
+      }), { occupied: 0, additional: 0, lost: 0 });
+      if (step.role === "cells") addFinding(card, step, cellSpotCounts(totals.occupied, totals.additional, totals.lost));
       addFinding(card, step, differenceCounts(totals.additional, totals.lost));
     }
     renderStepMaps(card, step);
     results.append(card);
   }
   output.replaceChildren(results);
+  syncDifferenceLegend();
 }
 
 $("reviewTab").insertAdjacentHTML("afterend", '<button id="templatesTab" class="tab" role="tab" aria-controls="templatesView" aria-selected="false">Templates</button>');
@@ -460,7 +490,10 @@ document.querySelector("main").insertAdjacentHTML("beforeend", `
 </section>`);
 document.body.insertAdjacentHTML("beforeend", `
 <dialog id="startupDialog" aria-labelledby="startupTitle">
-  <h2 id="startupTitle">Start a Field Editor session</h2>
+  <div class="startup-heading">
+    <button id="returnToSession" aria-label="Esc, return to current session" aria-keyshortcuts="Escape" hidden>Esc</button>
+    <h2 id="startupTitle">Start a Field Editor session</h2>
+  </div>
   <div class="startup-choices">
     <button id="newBlank">New blank file</button>
     <button id="startupFiles">Open .fld files</button>
@@ -468,7 +501,6 @@ document.body.insertAdjacentHTML("beforeend", `
     <input id="savedSessionFile" type="file" accept=".json,application/json" hidden>
     <button id="startupTemplates">Open experiment template</button>
     <button id="restoreLocal" hidden>Resume previous session</button>
-    <button id="returnToSession" hidden>Return to current session</button>
   </div>
   <div id="sessionDownloads" class="row" hidden>
     <button id="saveSession">Save current session</button>
@@ -984,6 +1016,7 @@ function addHelp(control, description) {
 const helpText = {
   newBlank: "Start with the native AllCells geometry and no source assignments.",
   startupFiles: "Load one file or select several files together. Each becomes an independent layer.",
+  openSavedSession: "Reopen the project JSON downloaded through Session → Save current session. It restores your loaded field files, edits, and settings.",
   startupTemplates: "Open a saved setup with its files, step roles, and expected DMSO coverage.",
   openTemplate: "Open editable copies of all files in this folder.",
   saveTemplate: "Save a snapshot of the current layouts and DMSO coverage as a new template.",

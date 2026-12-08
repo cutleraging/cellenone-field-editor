@@ -13,12 +13,9 @@ differenceLegend.id = "differenceLegend";
 differenceLegend.className = "floating-legend";
 differenceLegend.setAttribute("aria-label", "Position differences");
 differenceLegend.hidden = true;
-for (const { label, symbol, color } of Object.values(reviewSymbols)) {
-  const item = document.createElement("span"), mark = document.createElement("b");
-  mark.textContent = symbol;
-  mark.style.color = color;
-  mark.setAttribute("aria-hidden", "true");
-  item.append(mark, " " + label);
+for (const [kind, symbol] of Object.entries(reviewSymbols)) {
+  const item = reviewLegendItem(symbol);
+  item.dataset.reviewSymbol = kind;
   differenceLegend.append(item);
 }
 const targetCompareLegend = document.createElement("aside");
@@ -37,8 +34,11 @@ function currentDifferenceInspection() {
 }
 function syncDifferenceLegend() {
   if (!$("differenceLegend")) return;
-  const inspecting = state.tab === "field" && !!currentDifferenceInspection();
+  const inspection = state.tab === "field" ? currentDifferenceInspection() : null;
+  const inspecting = !!inspection;
   differenceLegend.hidden = !inspecting && (state.tab !== "review" || $("reviewScope").value !== "experiment");
+  differenceLegend.querySelector('[data-review-symbol="blank"]').hidden = inspection
+    ? !inspection.map.blank : !experimentResult?.review.steps.some((step) => step.compared && step.role === "cells");
   $("spotSummary").hidden = inspecting || app.compareIds.size > 0;
   targetCompareLegend.hidden = state.tab !== "target" || !app.compareIds.size;
   const height = differenceLegend.offsetHeight + targetCompareLegend.offsetHeight;
