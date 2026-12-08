@@ -3,8 +3,8 @@
 A browser tool for editing and reviewing native cellenONE `.fld` dispensing layouts.
 
 - **Target** shows the slide arrangement and native field geometry.
-- **Field** edits target spots, source-well assignments, and dispense amounts.
-- **Review** checks one file or compares a loaded experiment against a DMSO reference.
+- **Field** edits target spots, source-well assignments, and dispense amounts. In Drop mode, enter the number of drops per source well. The native file stores each drop as its own one-drop entry.
+- **Review** checks one file or compares a loaded experiment against a DMSO reference. For files with stored volumes in pL, it flags unequal dispense volumes within each target field.
 - **Templates** stores reusable setups in your browser. The bundled 32plex TMT setup contains the seven native field files, from the DMSO moat through Pickup. Whole experiment review compares dispensing positions against `1_DMSO.fld`.
 
 [Open the editor](https://cutleraging.github.io/cellenone-field-editor/) or [download the standalone HTML](https://github.com/cutleraging/cellenone-field-editor/releases/latest/download/cellenone_field_editor.html) and open it in Chrome or Edge. The HTML works offline. The editor processes files in your browser. Use **Session → Save current session** to download a project JSON, or **Session → Export all field files** to download the native field files in a ZIP.

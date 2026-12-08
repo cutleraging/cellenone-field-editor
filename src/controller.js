@@ -198,7 +198,7 @@ function updateFileUI() {
     .querySelector("th:last-child").textContent =
     productionMode === "volume" ? "Volume (pL)" : "Drops";
   document.querySelector('label[for="drops"]').textContent =
-    productionMode === "volume" ? "Volume (pL)" : "Drops";
+    productionMode === "volume" ? "Volume (pL)" : "Drops per source well";
   $("outFilename").value = l.name.replace(/\.fld$/i, "") + "_edited.fld";
   $("exportSelection").value = app.exportSelection;
 }
@@ -302,7 +302,7 @@ function checks() {
         if (!Number.isFinite(+value) || +value <= 0 || productionMode === "drops" && !Number.isInteger(+value))
           add("blocked", `${location} has an invalid ${productionMode === "drops" ? "drop count" : "stored volume"}.`, [row]);
       }
-      if (assignments.length > 1)
+      if (FldFormat.hasUnverifiedMultipleLinks(productionMode, assignments))
         add("blocked", `${location} uses multi-source .fld encoding that has not been verified in cellenONE.`, [row]);
     }
   });
@@ -310,7 +310,7 @@ function checks() {
     const layer = currentLayer(), geometry = nativeGeometry();
     for (const issue of FldFormat.geometryIssues(geometry)) add("blocked", issue);
     const doc = FieldProject.fromSlots(layer.document, fields, geometry);
-    for (const issue of FieldExperiment.modeIssues(doc, layer.role)) {
+    for (const issue of [...FieldExperiment.modeIssues(doc, layer.role), ...FieldExperiment.volumeIssues(doc)]) {
       const fi = issue.field ? nativeSlot(issue.field) : null;
       const rows = (issue.keys || []).map((key) => ({
         fi, key, links: links(fields[fi].get(key)), total: dropsAt(fields[fi].get(key)),
@@ -318,7 +318,9 @@ function checks() {
       add("warning", issue.message, rows);
     }
   } catch (err) { add("blocked", err.message); }
-  if (!findings.length) add("passed", "Geometry, source wells, and dispense values passed checks.");
+  if (!findings.length) add("passed", productionMode === "volume"
+    ? "Geometry and source wells passed checks. Dispense volumes match within each target field."
+    : "Geometry, source wells, and drop entries passed checks.");
   return findings;
 }
 const reviewBeforeProduction = renderReview;
@@ -625,7 +627,6 @@ restoreMetadata = (m) => {
 const recordBeforeProduction = record;
 record = (name) => {
   const revision = r3.revision;
-  normalizeChangedDrops();
   recordBeforeProduction(name);
   if (revision !== r3.revision) {
     app.experimentRevision++;

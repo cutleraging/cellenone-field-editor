@@ -9,6 +9,16 @@ const pack = (a) =>
       }
     : null;
 const dropsAt = (s) => links(s).reduce((n, a) => n + Number(a.value), 0);
+const maxDropsPerWell = 1000;
+function dispenseLinks(well, amount = $("drops").value) {
+  return productionMode === "volume"
+    ? [{ well, value: amount }]
+    : Array.from({ length: Number(amount) }, () => ({ well, value: "1" }));
+}
+function dispenseInputMessage() {
+  return productionMode === "volume" ? "Enter a volume greater than zero (pL)."
+    : `Enter a whole number of drops from 1 to ${maxDropsPerWell.toLocaleString()}.`;
+}
 const clone = (x) => structuredClone(x);
 const r3 = {
   protected: new Set(),
@@ -528,38 +538,17 @@ function spotMenu(e) {
     [
       "Assign selected source well (replace links)",
       () => {
-        if (!validDispenseInput()) return toast("Enter a volume greater than zero (pL).");
+        if (!validDispenseInput()) return toast(dispenseInputMessage());
         change("Assign " + state.well, () =>
           selectedKeys().forEach((k) =>
-            fields[state.field].set(k, {
-              well: state.well,
-              value: String(+$("drops").value),
-            }),
+            fields[state.field].set(k, pack(dispenseLinks(state.well))),
           ),
         );
       },
     ],
     [
-      productionMode === "volume" ? "Set volume for selected spots…" : "Set one drop on each selected dispense",
-      () => {
-        if (productionMode === "volume") return openVolumeEditor({ keys: selectedKeys() });
-        if (!validDispenseInput()) return toast("Enter a volume greater than zero (pL).");
-        change("Set dispensing values", () =>
-          selectedKeys().forEach((k) => {
-            const s = fields[state.field].get(k);
-            if (s)
-              fields[state.field].set(
-                k,
-                pack(
-                  links(s).map((a) => ({
-                    ...a,
-                    value: String(+$("drops").value),
-                  })),
-                ),
-              );
-          }),
-        );
-      },
+      productionMode === "volume" ? "Set volume for selected spots…" : "Set drop count for selected spots…",
+      () => openDispenseEditor({ keys: selectedKeys() }),
     ],
     [
       "Protect selected positions",
@@ -726,13 +715,27 @@ function sourceCopy(cut = false) {
     `${entries.length} dispense links ${cut ? "cut" : "copied"}. Paste onto a source well to add mapped links.`,
   );
 }
+function missingCopiedDrops(additions, removedWells = []) {
+  if (productionMode !== "drops") return additions;
+  // Add a copied pattern's multiplicity without adding those drops again on repeat paste.
+  const remaining = new Map();
+  return additions.filter(({ fi, key, link }) => {
+    const id = fi + ":" + key + ":" + link.well;
+    if (!remaining.has(id)) remaining.set(id, removedWells.includes(link.well) ? 0 :
+      links(fields[fi].get(key)).filter((existing) => existing.well === link.well).length);
+    const count = remaining.get(id);
+    if (count === 0) return true;
+    remaining.set(id, count - 1);
+    return false;
+  });
+}
 function sourcePaste(w, move = false) {
   const c = wellCoord(w),
     p = r3.clipboard;
   if (p?.kind !== "wells") return;
   if (p.mode !== productionMode)
     return toast("Paste blocked: the copied wells use a different dispensing mode.");
-  const additions = p.entries
+  const mapped = p.entries
     .filter((e) => scopeFields().includes(e.fi))
     .map((e) => ({
       ...e,
@@ -741,10 +744,11 @@ function sourcePaste(w, move = false) {
         well: "1" + String.fromCharCode(65 + c.a + e.da) + (c.n + e.dn),
       },
     }));
-  if (!additions.length) return toast("The copied wells have no dispenses in this field.");
-  if (additions.some((e) => !inGrid(e.key))) return toast("Paste blocked: copied spots do not fit this field.");
-  if (additions.some((e) => !wellOnPlate(e.link.well)))
+  if (!mapped.length) return toast("The copied wells have no dispenses in this field.");
+  if (mapped.some((e) => !inGrid(e.key))) return toast("Paste blocked: copied spots do not fit this field.");
+  if (mapped.some((e) => !wellOnPlate(e.link.well)))
     return toast("The copied well region does not fit this plate.");
+  const additions = missingCopiedDrops(mapped, move ? p.wells : []);
   if (additions.some((e) => r3.protected.has(e.fi + ":" + e.key)))
     return toast("Paste blocked: target links include protected spots.");
   $("sourcePasteText").textContent =
@@ -791,7 +795,8 @@ function sourceMenu(e, w) {
         toast("Click or drag on target spots to paint.");
       },
     ],
-    ["Set volume for selected wells…", () => openVolumeEditor({ wells: new Set(r3.wellSelection) })],
+    [productionMode === "volume" ? "Set volume for selected wells…" : "Set drop count for selected wells…",
+      () => openDispenseEditor({ wells: new Set(r3.wellSelection) })],
     ["Copy selected wells’ dispense links", () => sourceCopy()],
     ["Cut selected wells’ dispense links", () => sourceCopy(true)],
     [
@@ -1361,7 +1366,7 @@ function renderFindings() {
   }
   if (!r3.findings.length)
     $("findings").textContent =
-      "Run checks to inspect geometry, source wells, and dispensing values.";
+      "Run checks to inspect geometry, source wells, drop entries, and volume uniformity within each target field.";
 }
 function downloadJSON(name, data) {
   const blob = new Blob([JSON.stringify(data, null, 2)], {

@@ -74,6 +74,29 @@ assert.equal(Format.parse(Format.verify(converted).bytes).mode, "drops");
 assert.equal(Experiment.roleFor({ name: "Run_cells.fld", mode: "volume" }), "cells");
 assert.equal(Experiment.roleFor({ name: "6_Pickup.fld", mode: "drops" }), "pickup");
 assert.equal(Experiment.modeIssues(Format.parse(fixture()), "cells")[0].field, 1);
+const repeatedDrops = Format.parse(fixture());
+repeatedDrops.fields[0].spots["1/1"] = Array.from({ length: 3 }, () => ({ well: "1A1", value: "1" }));
+repeatedDrops.fields[0].spots["2/3"] = Array.from({ length: 15 }, () => ({ well: "1B1", value: "1" }));
+const repeatedBytes = Format.verify(repeatedDrops);
+assert.match(repeatedBytes.text, /1\/1\t1A1,1A1,1A1,\t1,1,1,/);
+assert.deepEqual(Format.parse(repeatedBytes.bytes).fields[0].spots, repeatedDrops.fields[0].spots);
+assert.deepEqual(Format.validate(repeatedDrops), []);
+assert.deepEqual(Experiment.modeIssues(repeatedDrops, "cells"), []);
+assert.deepEqual(Experiment.volumeIssues(repeatedDrops), []);
+
+const fieldVolumes = Format.parse(fixture("True"));
+fieldVolumes.fields[0].spots = {
+  "1/1": [{ well: "1A1", value: "0.25" }],
+  "2/3": [{ well: "1B1", value: "0.250" }],
+};
+fieldVolumes.fields[1].spots["1/3"] = [{ well: "1B1", value: "0.75" }];
+assert.deepEqual(Experiment.volumeIssues(fieldVolumes), []);
+fieldVolumes.fields[1].spots["1/3"].push({ well: "1B1", value: "0.125" });
+const volumeFindings = Experiment.volumeIssues(fieldVolumes);
+assert.equal(volumeFindings.length, 1);
+assert.equal(volumeFindings[0].field, 2);
+assert.deepEqual(volumeFindings[0].keys, ["1/3"]);
+assert.match(volumeFindings[0].message, /0\.125, 0\.75 pL/);
 const malformedSpot = fixture().replace("1/1\t1A1,\t1,", "1/1\t1A1,");
 assert.throws(() => Format.parse(malformedSpot), /Invalid spot line/);
 assert.throws(() => Format.parse(fixture().replace("1/1\t1A1,\t1,", "1/1\t1A1,,1B1,\t1,2,")), /Invalid source-well/);

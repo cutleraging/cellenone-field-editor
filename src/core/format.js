@@ -117,6 +117,10 @@ const FldFormat = ((legacy) => {
         issues.push(label + " field gaps are missing or invalid.");
     return issues;
   }
+  function hasUnverifiedMultipleLinks(mode, links) {
+    // Native drop-mode files repeat the same well with one entry per drop.
+    return links.length > 1 && (mode === "volume" || links.some((link) => link.well !== links[0].well));
+  }
   function validate(doc) {
     const g = doc.geometry;
     const issues = geometryIssues(g);
@@ -127,7 +131,7 @@ const FldFormat = ((legacy) => {
         const m = key.match(/^(\d+)\/(\d+)$/);
         if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > g.rows || +m[2] > g.cols)
           issues.push(`Field ${fi + 1}: position ${key} is outside the field.`);
-        if (links.length > 1)
+        if (hasUnverifiedMultipleLinks(doc.mode, links))
           issues.push(
             `Field ${fi + 1}, ${key}: multi-source .fld encoding has not been verified in cellenONE.`,
           );
@@ -241,6 +245,7 @@ const FldFormat = ((legacy) => {
     serialize,
     verify,
     validate,
+    hasUnverifiedMultipleLinks,
     aligned,
     geometryIssues,
     dataSignature,

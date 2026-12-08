@@ -112,10 +112,7 @@ applySpot = (h) => {
     fields[state.field].set(
       h.key,
       pack(
-        (wells.length ? wells : [state.well]).map((well) => ({
-          well,
-          value: String($("drops").value),
-        })),
+        (wells.length ? wells : [state.well]).flatMap((well) => dispenseLinks(well)),
       ),
     );
     state.selected = h.key;
@@ -425,16 +422,17 @@ sourcePaste = (w, move = false) => {
   const targets = dest.filter((well) => well !== p.wells[0]);
   if (!targets.length)
     return toast("Select destination wells other than the copied source.");
-  const additions = p.entries.flatMap((e) =>
+  const mapped = p.entries.flatMap((e) =>
     targets.map((well) => ({
       ...e,
       fi: state.field,
       link: { ...e.link, well },
     })),
   );
-  if (!additions.length) return toast("The copied well has no dispense links.");
-  if (additions.some((e) => !wellOnPlate(e.link.well) || !inGrid(e.key)))
+  if (!mapped.length) return toast("The copied well has no dispense links.");
+  if (mapped.some((e) => !wellOnPlate(e.link.well) || !inGrid(e.key)))
     return toast("Paste blocked: copied spots or wells do not fit the destination.");
+  const additions = missingCopiedDrops(mapped);
   if (additions.some((e) => r3.protected.has(e.fi + ":" + e.key)))
     return toast("Paste blocked: target spots are protected.");
   $("sourcePasteText").textContent =

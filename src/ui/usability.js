@@ -244,7 +244,7 @@ function inspector() {
           return toast("Enter a valid source well and a volume greater than zero (pL).");
         change("Edit dispense link", () => {
           const all = links(fields[state.field].get(key));
-          all[i] = { well: w, value: productionMode === "volume" ? value.value : "1" };
+          all[i] = { well: w, value: productionMode === "volume" ? value.value : l.value };
           fields[state.field].set(key, pack(all));
         });
       };
@@ -271,18 +271,18 @@ function inspector() {
   if (keys.length) {
     for (const [text, add] of [
       ["Replace links with selected well", false],
-      ["Add selected well as another dispense", true],
+      ["Add dispenses from selected well", true],
     ]) {
       const b = document.createElement("button");
       b.textContent = text;
       b.onclick = () => {
-        if (!validDispenseInput()) return toast("Enter a volume greater than zero (pL).");
+        if (!validDispenseInput()) return toast(dispenseInputMessage());
         change(text, () => {
           for (const k of keys) {
-            const a = { well: state.well, value: $("drops").value };
+            const added = dispenseLinks(state.well);
             fields[state.field].set(
               k,
-              pack(add ? [...links(fields[state.field].get(k)), a] : [a]),
+              pack(add ? [...links(fields[state.field].get(k)), ...added] : added),
             );
           }
         });

@@ -1185,7 +1185,7 @@
           ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
         ></span>
         <div>
-          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.06</small></h1>
+          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.08</small></h1>
           
         </div>
       </div>
@@ -1731,6 +1731,10 @@ const FldFormat = ((legacy) => {
         issues.push(label + " field gaps are missing or invalid.");
     return issues;
   }
+  function hasUnverifiedMultipleLinks(mode, links) {
+    // Native drop-mode files repeat the same well with one entry per drop.
+    return links.length > 1 && (mode === "volume" || links.some((link) => link.well !== links[0].well));
+  }
   function validate(doc) {
     const g = doc.geometry;
     const issues = geometryIssues(g);
@@ -1741,7 +1745,7 @@ const FldFormat = ((legacy) => {
         const m = key.match(/^(\d+)\/(\d+)$/);
         if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > g.rows || +m[2] > g.cols)
           issues.push(`Field ${fi + 1}: position ${key} is outside the field.`);
-        if (links.length > 1)
+        if (hasUnverifiedMultipleLinks(doc.mode, links))
           issues.push(
             `Field ${fi + 1}, ${key}: multi-source .fld encoding has not been verified in cellenONE.`,
           );
@@ -1855,6 +1859,7 @@ const FldFormat = ((legacy) => {
     serialize,
     verify,
     validate,
+    hasUnverifiedMultipleLinks,
     aligned,
     geometryIssues,
     dataSignature,
@@ -2197,7 +2202,34 @@ const FieldExperiment = (() => {
         field.spots[key].some((link) => Number(link.value) !== 1));
       if (keys.length) issues.push({
         field: i + 1, keys,
-        message: `Field ${i + 1} has ${keys.length} positions with a dispense value other than one drop.`,
+        message: `Field ${i + 1} has ${keys.length} positions with a dispense value other than one drop. Multiple drops use separate one-drop entries.`,
+      });
+    }
+    return issues;
+  }
+  function volumeIssues(doc) {
+    if (doc.mode !== "volume") return [];
+    const issues = [];
+    for (const [index, field] of doc.fields.entries()) {
+      const amounts = new Set(), keys = [];
+      for (const [key, assignments] of Object.entries(field.spots)) {
+        let hasValidVolume = false;
+        for (const { value } of assignments) {
+          const amount = Number(value);
+          if (!Number.isFinite(amount) || amount <= 0) continue;
+          amounts.add(amount);
+          hasValidVolume = true;
+        }
+        if (hasValidVolume) keys.push(key);
+      }
+      if (amounts.size < 2) continue;
+      const sorted = [...amounts].sort((a, b) => a - b);
+      const detail = sorted.length <= 5
+        ? sorted.join(", ") + " pL"
+        : `${sorted.length} values from ${sorted[0]} to ${sorted.at(-1)} pL`;
+      issues.push({
+        field: index + 1, keys,
+        message: `Field ${index + 1} has unequal dispense volumes (${detail}). All dispenses within this field should use the same volume.`,
       });
     }
     return issues;
@@ -2210,7 +2242,7 @@ const FieldExperiment = (() => {
       const { id, doc, role } = layer;
       const geometry = geometryReference && role !== "moat"
         ? differences(geometryReference.doc, doc) : [];
-      const issues = [...modeIssues(doc, role), ...format.validate(doc).map((message) => ({ message }))];
+      const issues = [...modeIssues(doc, role), ...volumeIssues(doc), ...format.validate(doc).map((message) => ({ message }))];
       const compare = reference && id !== reference.id &&
         ["cells", "reagent", "dmso"].includes(role) && !geometry.length;
       const maps = doc.fields.map((field, i) => {
@@ -2226,7 +2258,7 @@ const FieldExperiment = (() => {
       return { ...layer, geometry, issues, maps, compared: !!compare };
     }) };
   }
-  return { roles, roleFor, differences, modeIssues, review };
+  return { roles, roleFor, differences, modeIssues, volumeIssues, review };
 })();
 if (typeof module !== "undefined") module.exports = FieldExperiment;
 
@@ -2649,7 +2681,7 @@ function applySpot(h) {
   const f = fields[state.field];
   if (state.tool === "erase") f.delete(h.key);
   else if (state.tool === "paint")
-    f.set(h.key, { well: state.well, value: String(+$("drops").value) });
+    f.set(h.key, pack(dispenseLinks(state.well)));
   state.selected = h.key;
 }
 function stroke(from, to) {
@@ -2667,7 +2699,7 @@ function stroke(from, to) {
 }
 function validDispenseInput() {
   const input = $("drops");
-  return input.checkValidity() && Number(input.value) > 0;
+  return input.checkValidity() && Number.isFinite(Number(input.value)) && Number(input.value) > 0;
 }
 const canvas = $("fieldCanvas");
 canvas.onpointerdown = (e) => {
@@ -2679,7 +2711,7 @@ canvas.onpointerdown = (e) => {
     return;
   }
   if (state.tool === "paint" && !validDispenseInput()) {
-    toast("Enter a volume greater than zero (pL).");
+    toast(dispenseInputMessage());
     return;
   }
   e.preventDefault();
@@ -3242,6 +3274,16 @@ const pack = (a) =>
       }
     : null;
 const dropsAt = (s) => links(s).reduce((n, a) => n + Number(a.value), 0);
+const maxDropsPerWell = 1000;
+function dispenseLinks(well, amount = $("drops").value) {
+  return productionMode === "volume"
+    ? [{ well, value: amount }]
+    : Array.from({ length: Number(amount) }, () => ({ well, value: "1" }));
+}
+function dispenseInputMessage() {
+  return productionMode === "volume" ? "Enter a volume greater than zero (pL)."
+    : `Enter a whole number of drops from 1 to ${maxDropsPerWell.toLocaleString()}.`;
+}
 const clone = (x) => structuredClone(x);
 const r3 = {
   protected: new Set(),
@@ -3761,38 +3803,17 @@ function spotMenu(e) {
     [
       "Assign selected source well (replace links)",
       () => {
-        if (!validDispenseInput()) return toast("Enter a volume greater than zero (pL).");
+        if (!validDispenseInput()) return toast(dispenseInputMessage());
         change("Assign " + state.well, () =>
           selectedKeys().forEach((k) =>
-            fields[state.field].set(k, {
-              well: state.well,
-              value: String(+$("drops").value),
-            }),
+            fields[state.field].set(k, pack(dispenseLinks(state.well))),
           ),
         );
       },
     ],
     [
-      productionMode === "volume" ? "Set volume for selected spots…" : "Set one drop on each selected dispense",
-      () => {
-        if (productionMode === "volume") return openVolumeEditor({ keys: selectedKeys() });
-        if (!validDispenseInput()) return toast("Enter a volume greater than zero (pL).");
-        change("Set dispensing values", () =>
-          selectedKeys().forEach((k) => {
-            const s = fields[state.field].get(k);
-            if (s)
-              fields[state.field].set(
-                k,
-                pack(
-                  links(s).map((a) => ({
-                    ...a,
-                    value: String(+$("drops").value),
-                  })),
-                ),
-              );
-          }),
-        );
-      },
+      productionMode === "volume" ? "Set volume for selected spots…" : "Set drop count for selected spots…",
+      () => openDispenseEditor({ keys: selectedKeys() }),
     ],
     [
       "Protect selected positions",
@@ -3959,13 +3980,27 @@ function sourceCopy(cut = false) {
     `${entries.length} dispense links ${cut ? "cut" : "copied"}. Paste onto a source well to add mapped links.`,
   );
 }
+function missingCopiedDrops(additions, removedWells = []) {
+  if (productionMode !== "drops") return additions;
+  // Add a copied pattern's multiplicity without adding those drops again on repeat paste.
+  const remaining = new Map();
+  return additions.filter(({ fi, key, link }) => {
+    const id = fi + ":" + key + ":" + link.well;
+    if (!remaining.has(id)) remaining.set(id, removedWells.includes(link.well) ? 0 :
+      links(fields[fi].get(key)).filter((existing) => existing.well === link.well).length);
+    const count = remaining.get(id);
+    if (count === 0) return true;
+    remaining.set(id, count - 1);
+    return false;
+  });
+}
 function sourcePaste(w, move = false) {
   const c = wellCoord(w),
     p = r3.clipboard;
   if (p?.kind !== "wells") return;
   if (p.mode !== productionMode)
     return toast("Paste blocked: the copied wells use a different dispensing mode.");
-  const additions = p.entries
+  const mapped = p.entries
     .filter((e) => scopeFields().includes(e.fi))
     .map((e) => ({
       ...e,
@@ -3974,10 +4009,11 @@ function sourcePaste(w, move = false) {
         well: "1" + String.fromCharCode(65 + c.a + e.da) + (c.n + e.dn),
       },
     }));
-  if (!additions.length) return toast("The copied wells have no dispenses in this field.");
-  if (additions.some((e) => !inGrid(e.key))) return toast("Paste blocked: copied spots do not fit this field.");
-  if (additions.some((e) => !wellOnPlate(e.link.well)))
+  if (!mapped.length) return toast("The copied wells have no dispenses in this field.");
+  if (mapped.some((e) => !inGrid(e.key))) return toast("Paste blocked: copied spots do not fit this field.");
+  if (mapped.some((e) => !wellOnPlate(e.link.well)))
     return toast("The copied well region does not fit this plate.");
+  const additions = missingCopiedDrops(mapped, move ? p.wells : []);
   if (additions.some((e) => r3.protected.has(e.fi + ":" + e.key)))
     return toast("Paste blocked: target links include protected spots.");
   $("sourcePasteText").textContent =
@@ -4024,7 +4060,8 @@ function sourceMenu(e, w) {
         toast("Click or drag on target spots to paint.");
       },
     ],
-    ["Set volume for selected wells…", () => openVolumeEditor({ wells: new Set(r3.wellSelection) })],
+    [productionMode === "volume" ? "Set volume for selected wells…" : "Set drop count for selected wells…",
+      () => openDispenseEditor({ wells: new Set(r3.wellSelection) })],
     ["Copy selected wells’ dispense links", () => sourceCopy()],
     ["Cut selected wells’ dispense links", () => sourceCopy(true)],
     [
@@ -4594,7 +4631,7 @@ function renderFindings() {
   }
   if (!r3.findings.length)
     $("findings").textContent =
-      "Run checks to inspect geometry, source wells, and dispensing values.";
+      "Run checks to inspect geometry, source wells, drop entries, and volume uniformity within each target field.";
 }
 function downloadJSON(name, data) {
   const blob = new Blob([JSON.stringify(data, null, 2)], {
@@ -4951,7 +4988,7 @@ function inspector() {
           return toast("Enter a valid source well and a volume greater than zero (pL).");
         change("Edit dispense link", () => {
           const all = links(fields[state.field].get(key));
-          all[i] = { well: w, value: productionMode === "volume" ? value.value : "1" };
+          all[i] = { well: w, value: productionMode === "volume" ? value.value : l.value };
           fields[state.field].set(key, pack(all));
         });
       };
@@ -4978,18 +5015,18 @@ function inspector() {
   if (keys.length) {
     for (const [text, add] of [
       ["Replace links with selected well", false],
-      ["Add selected well as another dispense", true],
+      ["Add dispenses from selected well", true],
     ]) {
       const b = document.createElement("button");
       b.textContent = text;
       b.onclick = () => {
-        if (!validDispenseInput()) return toast("Enter a volume greater than zero (pL).");
+        if (!validDispenseInput()) return toast(dispenseInputMessage());
         change(text, () => {
           for (const k of keys) {
-            const a = { well: state.well, value: $("drops").value };
+            const added = dispenseLinks(state.well);
             fields[state.field].set(
               k,
-              pack(add ? [...links(fields[state.field].get(k)), a] : [a]),
+              pack(add ? [...links(fields[state.field].get(k)), ...added] : added),
             );
           }
         });
@@ -5363,10 +5400,7 @@ applySpot = (h) => {
     fields[state.field].set(
       h.key,
       pack(
-        (wells.length ? wells : [state.well]).map((well) => ({
-          well,
-          value: String($("drops").value),
-        })),
+        (wells.length ? wells : [state.well]).flatMap((well) => dispenseLinks(well)),
       ),
     );
     state.selected = h.key;
@@ -5676,16 +5710,17 @@ sourcePaste = (w, move = false) => {
   const targets = dest.filter((well) => well !== p.wells[0]);
   if (!targets.length)
     return toast("Select destination wells other than the copied source.");
-  const additions = p.entries.flatMap((e) =>
+  const mapped = p.entries.flatMap((e) =>
     targets.map((well) => ({
       ...e,
       fi: state.field,
       link: { ...e.link, well },
     })),
   );
-  if (!additions.length) return toast("The copied well has no dispense links.");
-  if (additions.some((e) => !wellOnPlate(e.link.well) || !inGrid(e.key)))
+  if (!mapped.length) return toast("The copied well has no dispense links.");
+  if (mapped.some((e) => !wellOnPlate(e.link.well) || !inGrid(e.key)))
     return toast("Paste blocked: copied spots or wells do not fit the destination.");
+  const additions = missingCopiedDrops(mapped);
   if (additions.some((e) => r3.protected.has(e.fi + ":" + e.key)))
     return toast("Paste blocked: target spots are protected.");
   $("sourcePasteText").textContent =
@@ -5937,7 +5972,7 @@ function updateFileUI() {
     .querySelector("th:last-child").textContent =
     productionMode === "volume" ? "Volume (pL)" : "Drops";
   document.querySelector('label[for="drops"]').textContent =
-    productionMode === "volume" ? "Volume (pL)" : "Drops";
+    productionMode === "volume" ? "Volume (pL)" : "Drops per source well";
   $("outFilename").value = l.name.replace(/\.fld$/i, "") + "_edited.fld";
   $("exportSelection").value = app.exportSelection;
 }
@@ -6041,7 +6076,7 @@ function checks() {
         if (!Number.isFinite(+value) || +value <= 0 || productionMode === "drops" && !Number.isInteger(+value))
           add("blocked", `${location} has an invalid ${productionMode === "drops" ? "drop count" : "stored volume"}.`, [row]);
       }
-      if (assignments.length > 1)
+      if (FldFormat.hasUnverifiedMultipleLinks(productionMode, assignments))
         add("blocked", `${location} uses multi-source .fld encoding that has not been verified in cellenONE.`, [row]);
     }
   });
@@ -6049,7 +6084,7 @@ function checks() {
     const layer = currentLayer(), geometry = nativeGeometry();
     for (const issue of FldFormat.geometryIssues(geometry)) add("blocked", issue);
     const doc = FieldProject.fromSlots(layer.document, fields, geometry);
-    for (const issue of FieldExperiment.modeIssues(doc, layer.role)) {
+    for (const issue of [...FieldExperiment.modeIssues(doc, layer.role), ...FieldExperiment.volumeIssues(doc)]) {
       const fi = issue.field ? nativeSlot(issue.field) : null;
       const rows = (issue.keys || []).map((key) => ({
         fi, key, links: links(fields[fi].get(key)), total: dropsAt(fields[fi].get(key)),
@@ -6057,7 +6092,9 @@ function checks() {
       add("warning", issue.message, rows);
     }
   } catch (err) { add("blocked", err.message); }
-  if (!findings.length) add("passed", "Geometry, source wells, and dispense values passed checks.");
+  if (!findings.length) add("passed", productionMode === "volume"
+    ? "Geometry and source wells passed checks. Dispense volumes match within each target field."
+    : "Geometry, source wells, and drop entries passed checks.");
   return findings;
 }
 const reviewBeforeProduction = renderReview;
@@ -6364,7 +6401,6 @@ restoreMetadata = (m) => {
 const recordBeforeProduction = record;
 record = (name) => {
   const revision = r3.revision;
-  normalizeChangedDrops();
   recordBeforeProduction(name);
   if (revision !== r3.revision) {
     app.experimentRevision++;
@@ -6697,41 +6733,14 @@ refresh();
 // SOURCE: ui/experiments.js
 function updateDispenseInputs() {
   const input = $("drops"), drops = productionMode === "drops";
-  input.readOnly = drops;
   input.step = drops ? "1" : "any";
   input.min = drops ? "1" : "0";
-  input.removeAttribute("max");
+  if (drops) input.max = String(maxDropsPerWell);
+  else input.removeAttribute("max");
   input.required = true;
-  if (drops || !(Number(input.value) > 0)) input.value = "1";
+  if (input.dataset.mode !== productionMode) input.value = "1";
+  input.dataset.mode = productionMode;
   if ($("dispenseMode")) $("dispenseMode").value = productionMode;
-}
-
-function normalizeChangedDrops() {
-  if (productionMode !== "drops" || lastSnapshot.layerId !== app.activeId) return;
-  for (const [i, field] of fields.entries()) {
-    const old = new Map(lastSnapshot.fields[i]);
-    for (const [key, spot] of field) {
-      if (!spot.extra?.length && spot.value === "1") continue;
-      const next = links(spot);
-      const previous = links(old.get(key));
-      // Imported legacy links keep their values until edited. For new links,
-      // each source well contributes at most one drop to a given position.
-      const retained = next.map((link) => {
-        const match = previous.findIndex((item) => item.well === link.well && item.value === link.value);
-        if (match < 0) return false;
-        previous.splice(match, 1);
-        return true;
-      });
-      const wells = new Set(next.filter((_, index) => retained[index]).map((link) => link.well));
-      const normalized = next.flatMap((link, index) => {
-        if (retained[index]) return [link];
-        if (wells.has(link.well)) return [];
-        wells.add(link.well);
-        return [{ ...link, value: "1" }];
-      });
-      if (!same(next, normalized)) field.set(key, pack(normalized));
-    }
-  }
 }
 
 function workingDocument() {
@@ -7559,8 +7568,8 @@ function applyDispenseMode(mode, value) {
     currentLayer().document.mode = productionMode = mode;
     for (const field of fields) for (const [key, spot] of field)
       field.set(key, pack(links(spot).map((link) => ({ ...link, value }))));
-    $("drops").value = value;
     updateFileUI();
+    $("drops").value = value;
   });
 }
 $("dispenseMode").onchange = (e) => {
@@ -7721,8 +7730,8 @@ const helpText = {
   cols: "Size of the second native spot index, called Pattern Y in the field file.",
   pitchX: "Distance between spots along the first index. Field gaps apply between fields.",
   pitchY: "Distance between spots along the second index. Slide gaps apply between slides.",
-  dispenseMode: "Drop mode uses one drop per source dispense. Volume mode stores an amount in picoliters.",
-  drops: "The amount the paint tool and assignment controls apply to each source dispense.",
+  dispenseMode: "Drop mode stores one entry for each drop. Volume mode stores an amount in picoliters for each dispense.",
+  drops: "In Drop mode, paint or assign this many drops for each selected source well. In Volume mode, enter the pL per dispense.",
   reviewScope: "Inspect the active file or compare every loaded file with the experiment reference.",
   reviewTargetField: "Filter findings to one numbered field. Export inclusion is independent.",
   experimentReference: "The DMSO reference defines the positions used to measure coverage.",
@@ -8191,8 +8200,8 @@ checkResults.querySelector("p")?.remove();
 checkHeader.after(checkResults);
 addHelp($("targetZoom"), "Changes the display scale of every slide. Spot geometry stays the same.");
 addHelp($("fitTarget"), "Fits the slide fields to the available width.");
-addHelp($("runChecks"), "Checks target geometry, source wells, dispense values, and the cell-dispense mode.");
-addHelp($("runExperimentChecks"), "Checks file geometry and dispensing mode, then compares additional and lost positions with DMSO.");
+addHelp($("runChecks"), "Checks target geometry, source wells, drop entries, and equal dispense volumes within each target field.");
+addHelp($("runExperimentChecks"), "Checks geometry, dispensing mode, and equal volumes within each target field. Compares additional and lost positions with DMSO.");
 $("openField").textContent = "Open field →";
 $("fieldTab").textContent = "Field";
 refresh();
@@ -8239,7 +8248,7 @@ document.body.insertAdjacentHTML("beforeend", `
       </select>
     </label>
     <p id="volumeEditSummary" role="status"></p>
-    <label>Volume per dispense (pL)
+    <label><span id="volumeEditValueLabel">Volume per dispense (pL)</span>
       <input id="volumeEditValue" type="number" min="0" step="any" required autofocus>
     </label>
     <p id="volumeEditError" role="alert" hidden></p>
@@ -8250,13 +8259,13 @@ document.body.insertAdjacentHTML("beforeend", `
   </form>
 </dialog>`);
 
-let volumeEdit;
-function matchesVolumeSelection(wells, link) {
+let dispenseEdit;
+function matchesDispenseSelection(wells, link) {
   return !wells || wells.has(link.well);
 }
 
-function updateVolumeEditPreview() {
-  const { field, keys, wells } = volumeEdit;
+function updateDispenseEditPreview() {
+  const { field, keys, wells, mode } = dispenseEdit;
   const allFields = wells && $("volumeEditScope").value === "file";
   const slots = allFields ? fields.keys() : [field];
   const targets = [];
@@ -8265,38 +8274,62 @@ function updateVolumeEditPreview() {
     const positions = keys ?? fields[slot].keys();
     for (const key of positions) {
       const assignments = links(fields[slot].get(key));
-      const matching = assignments.filter((link) => matchesVolumeSelection(wells, link));
+      const matching = assignments.filter((link) => matchesDispenseSelection(wells, link));
       if (!matching.length) continue;
       count += matching.length;
       targets.push({ slot, key, assignments });
     }
   }
-  volumeEdit.targets = targets;
+  dispenseEdit.targets = targets;
   $("volumeEditSummary").textContent = count
-    ? `${count.toLocaleString()} dispense link${count === 1 ? "" : "s"} at ${targets.length.toLocaleString()} spot${targets.length === 1 ? "" : "s"}. The amount applies to each matching link.`
+    ? mode === "drops"
+      ? `Set the number of drops per matching source well at each of ${targets.length.toLocaleString()} selected spot${targets.length === 1 ? "" : "s"}.`
+      : `${count.toLocaleString()} dispense link${count === 1 ? "" : "s"} at ${targets.length.toLocaleString()} spot${targets.length === 1 ? "" : "s"}. The amount applies to each matching link.`
     : "This selection has no dispense links in the chosen scope.";
   $("applyVolumeEdit").disabled = !count;
   $("volumeEditError").hidden = true;
 }
 
-function openVolumeEditor({ keys, wells }) {
+function openDispenseEditor({ keys, wells }) {
   if (app.compareIds.size) return;
-  if (productionMode !== "volume") {
-    toast("Set Dispensing mode to Volume (pL) in Field before changing volume.");
-    return;
-  }
-  volumeEdit = { keys, wells, field: state.field, layerId: app.activeId, revision: r3.revision };
-  $("volumeEditTitle").textContent = wells ? "Set volume for selected wells" : "Set volume for selected spots";
+  const drops = productionMode === "drops", selection = wells ? "wells" : "spots";
+  dispenseEdit = { keys, wells, mode: productionMode, field: state.field, layerId: app.activeId, revision: r3.revision };
+  $("volumeEditTitle").textContent = `Set ${drops ? "drop count" : "volume"} for selected ${selection}`;
+  $("volumeEditValueLabel").textContent = drops ? "Drops per source well" : "Volume per dispense (pL)";
+  $("applyVolumeEdit").textContent = drops ? "Apply drop count" : "Apply volume";
   $("volumeEditScopeLabel").hidden = !wells;
   $("volumeEditScope").value = wells ? "file" : "field";
   const input = $("volumeEditValue");
+  input.min = drops ? "1" : "0";
+  input.step = drops ? "1" : "any";
+  if (drops) input.max = String(maxDropsPerWell);
+  else input.removeAttribute("max");
   input.value = "";
   input.setCustomValidity("");
-  updateVolumeEditPreview();
+  updateDispenseEditPreview();
   $("volumeEditDialog").showModal();
 }
 
-$("volumeEditScope").onchange = updateVolumeEditPreview;
+function setDropsPerWell(assignments, wells, amount) {
+  const counts = new Map(), changedWells = new Set();
+  for (const link of assignments) {
+    if (!matchesDispenseSelection(wells, link)) continue;
+    counts.set(link.well, (counts.get(link.well) || 0) + 1);
+    if (Number(link.value) !== 1) changedWells.add(link.well);
+  }
+  for (const [well, count] of counts)
+    if (count !== Number(amount)) changedWells.add(well);
+  if (!changedWells.size) return assignments;
+  const replaced = new Set();
+  return assignments.flatMap((link) => {
+    if (!changedWells.has(link.well)) return [link];
+    if (replaced.has(link.well)) return [];
+    replaced.add(link.well);
+    return dispenseLinks(link.well, amount);
+  });
+}
+
+$("volumeEditScope").onchange = updateDispenseEditPreview;
 $("volumeEditValue").oninput = (event) => {
   event.target.setCustomValidity("");
   $("volumeEditError").hidden = true;
@@ -8306,30 +8339,34 @@ $("volumeEditForm").onsubmit = (event) => {
   event.preventDefault();
   const input = $("volumeEditValue");
   if (!Number.isFinite(Number(input.value)) || !(Number(input.value) > 0)) {
-    input.setCustomValidity("Enter a volume greater than zero (pL).");
+    input.setCustomValidity(dispenseInputMessage());
     input.reportValidity();
     return;
   }
-  const { layerId, revision, targets, wells } = volumeEdit;
-  if (app.compareIds.size || productionMode !== "volume" || layerId !== app.activeId || revision !== r3.revision) {
+  const { layerId, revision, targets, wells, mode } = dispenseEdit;
+  if (app.compareIds.size || productionMode !== mode || layerId !== app.activeId || revision !== r3.revision) {
     $("volumeEditDialog").close();
-    toast("The layout changed. Select the wells or spots again to set their volume.");
-    return;
-  }
-  const changesVolume = (link) => matchesVolumeSelection(wells, link) && Number(link.value) !== Number(input.value);
-  const changes = targets.filter(({ assignments }) => assignments.some(changesVolume));
-  const protectedCount = changes.filter(({ slot, key }) => r3.protected.has(slot + ":" + key)).length;
-  if (protectedCount) {
-    $("volumeEditError").textContent = `${protectedCount.toLocaleString()} selected spot${protectedCount === 1 ? " is" : "s are"} protected. Unprotect them before changing the volume.`;
-    $("volumeEditError").hidden = false;
+    toast("The layout changed. Select the wells or spots again.");
     return;
   }
   const value = input.value;
+  const changesVolume = (link) => matchesDispenseSelection(wells, link) && Number(link.value) !== Number(value);
+  const changes = targets.flatMap(({ slot, key, assignments }) => {
+    const updated = mode === "drops" ? setDropsPerWell(assignments, wells, value)
+      : assignments.map((link) => changesVolume(link) ? { ...link, value } : link);
+    return same(assignments, updated) ? [] : [{ slot, key, updated }];
+  });
+  const protectedCount = changes.filter(({ slot, key }) => r3.protected.has(slot + ":" + key)).length;
+  if (protectedCount) {
+    $("volumeEditError").textContent = `${protectedCount.toLocaleString()} selected spot${protectedCount === 1 ? " is" : "s are"} protected. Unprotect the positions before editing them.`;
+    $("volumeEditError").hidden = false;
+    return;
+  }
   $("volumeEditDialog").close();
   if (!changes.length) return;
-  change(wells ? "Set volume for selected wells" : "Set volume for selected spots", () => {
-    for (const { slot, key, assignments } of changes)
-      fields[slot].set(key, pack(assignments.map((link) => changesVolume(link) ? { ...link, value } : link)));
+  change($("volumeEditTitle").textContent, () => {
+    for (const { slot, key, updated } of changes)
+      fields[slot].set(key, pack(updated));
   });
 };
 

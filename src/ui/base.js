@@ -363,7 +363,7 @@ function applySpot(h) {
   const f = fields[state.field];
   if (state.tool === "erase") f.delete(h.key);
   else if (state.tool === "paint")
-    f.set(h.key, { well: state.well, value: String(+$("drops").value) });
+    f.set(h.key, pack(dispenseLinks(state.well)));
   state.selected = h.key;
 }
 function stroke(from, to) {
@@ -381,7 +381,7 @@ function stroke(from, to) {
 }
 function validDispenseInput() {
   const input = $("drops");
-  return input.checkValidity() && Number(input.value) > 0;
+  return input.checkValidity() && Number.isFinite(Number(input.value)) && Number(input.value) > 0;
 }
 const canvas = $("fieldCanvas");
 canvas.onpointerdown = (e) => {
@@ -393,7 +393,7 @@ canvas.onpointerdown = (e) => {
     return;
   }
   if (state.tool === "paint" && !validDispenseInput()) {
-    toast("Enter a volume greater than zero (pL).");
+    toast(dispenseInputMessage());
     return;
   }
   e.preventDefault();

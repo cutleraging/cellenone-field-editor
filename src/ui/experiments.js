@@ -1,40 +1,13 @@
 function updateDispenseInputs() {
   const input = $("drops"), drops = productionMode === "drops";
-  input.readOnly = drops;
   input.step = drops ? "1" : "any";
   input.min = drops ? "1" : "0";
-  input.removeAttribute("max");
+  if (drops) input.max = String(maxDropsPerWell);
+  else input.removeAttribute("max");
   input.required = true;
-  if (drops || !(Number(input.value) > 0)) input.value = "1";
+  if (input.dataset.mode !== productionMode) input.value = "1";
+  input.dataset.mode = productionMode;
   if ($("dispenseMode")) $("dispenseMode").value = productionMode;
-}
-
-function normalizeChangedDrops() {
-  if (productionMode !== "drops" || lastSnapshot.layerId !== app.activeId) return;
-  for (const [i, field] of fields.entries()) {
-    const old = new Map(lastSnapshot.fields[i]);
-    for (const [key, spot] of field) {
-      if (!spot.extra?.length && spot.value === "1") continue;
-      const next = links(spot);
-      const previous = links(old.get(key));
-      // Imported legacy links keep their values until edited. For new links,
-      // each source well contributes at most one drop to a given position.
-      const retained = next.map((link) => {
-        const match = previous.findIndex((item) => item.well === link.well && item.value === link.value);
-        if (match < 0) return false;
-        previous.splice(match, 1);
-        return true;
-      });
-      const wells = new Set(next.filter((_, index) => retained[index]).map((link) => link.well));
-      const normalized = next.flatMap((link, index) => {
-        if (retained[index]) return [link];
-        if (wells.has(link.well)) return [];
-        wells.add(link.well);
-        return [{ ...link, value: "1" }];
-      });
-      if (!same(next, normalized)) field.set(key, pack(normalized));
-    }
-  }
 }
 
 function workingDocument() {
@@ -862,8 +835,8 @@ function applyDispenseMode(mode, value) {
     currentLayer().document.mode = productionMode = mode;
     for (const field of fields) for (const [key, spot] of field)
       field.set(key, pack(links(spot).map((link) => ({ ...link, value }))));
-    $("drops").value = value;
     updateFileUI();
+    $("drops").value = value;
   });
 }
 $("dispenseMode").onchange = (e) => {
@@ -1024,8 +997,8 @@ const helpText = {
   cols: "Size of the second native spot index, called Pattern Y in the field file.",
   pitchX: "Distance between spots along the first index. Field gaps apply between fields.",
   pitchY: "Distance between spots along the second index. Slide gaps apply between slides.",
-  dispenseMode: "Drop mode uses one drop per source dispense. Volume mode stores an amount in picoliters.",
-  drops: "The amount the paint tool and assignment controls apply to each source dispense.",
+  dispenseMode: "Drop mode stores one entry for each drop. Volume mode stores an amount in picoliters for each dispense.",
+  drops: "In Drop mode, paint or assign this many drops for each selected source well. In Volume mode, enter the pL per dispense.",
   reviewScope: "Inspect the active file or compare every loaded file with the experiment reference.",
   reviewTargetField: "Filter findings to one numbered field. Export inclusion is independent.",
   experimentReference: "The DMSO reference defines the positions used to measure coverage.",

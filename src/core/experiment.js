@@ -38,7 +38,34 @@ const FieldExperiment = (() => {
         field.spots[key].some((link) => Number(link.value) !== 1));
       if (keys.length) issues.push({
         field: i + 1, keys,
-        message: `Field ${i + 1} has ${keys.length} positions with a dispense value other than one drop.`,
+        message: `Field ${i + 1} has ${keys.length} positions with a dispense value other than one drop. Multiple drops use separate one-drop entries.`,
+      });
+    }
+    return issues;
+  }
+  function volumeIssues(doc) {
+    if (doc.mode !== "volume") return [];
+    const issues = [];
+    for (const [index, field] of doc.fields.entries()) {
+      const amounts = new Set(), keys = [];
+      for (const [key, assignments] of Object.entries(field.spots)) {
+        let hasValidVolume = false;
+        for (const { value } of assignments) {
+          const amount = Number(value);
+          if (!Number.isFinite(amount) || amount <= 0) continue;
+          amounts.add(amount);
+          hasValidVolume = true;
+        }
+        if (hasValidVolume) keys.push(key);
+      }
+      if (amounts.size < 2) continue;
+      const sorted = [...amounts].sort((a, b) => a - b);
+      const detail = sorted.length <= 5
+        ? sorted.join(", ") + " pL"
+        : `${sorted.length} values from ${sorted[0]} to ${sorted.at(-1)} pL`;
+      issues.push({
+        field: index + 1, keys,
+        message: `Field ${index + 1} has unequal dispense volumes (${detail}). All dispenses within this field should use the same volume.`,
       });
     }
     return issues;
@@ -51,7 +78,7 @@ const FieldExperiment = (() => {
       const { id, doc, role } = layer;
       const geometry = geometryReference && role !== "moat"
         ? differences(geometryReference.doc, doc) : [];
-      const issues = [...modeIssues(doc, role), ...format.validate(doc).map((message) => ({ message }))];
+      const issues = [...modeIssues(doc, role), ...volumeIssues(doc), ...format.validate(doc).map((message) => ({ message }))];
       const compare = reference && id !== reference.id &&
         ["cells", "reagent", "dmso"].includes(role) && !geometry.length;
       const maps = doc.fields.map((field, i) => {
@@ -67,6 +94,6 @@ const FieldExperiment = (() => {
       return { ...layer, geometry, issues, maps, compared: !!compare };
     }) };
   }
-  return { roles, roleFor, differences, modeIssues, review };
+  return { roles, roleFor, differences, modeIssues, volumeIssues, review };
 })();
 if (typeof module !== "undefined") module.exports = FieldExperiment;
