@@ -199,7 +199,7 @@ function updateFileUI() {
     productionMode === "volume" ? "Volume (pL)" : "Drops";
   document.querySelector('label[for="drops"]').textContent =
     productionMode === "volume" ? "Volume (pL)" : "Drops per source well";
-  $("outFilename").value = l.name.replace(/\.fld$/i, "") + "_edited.fld";
+  $("outFilename").value = portableFilename(l.name.replace(/\.fld$/i, "") + "_edited.fld");
   $("exportSelection").value = app.exportSelection;
 }
 document.querySelector("main").insertAdjacentHTML("beforebegin",
@@ -210,8 +210,8 @@ document.body.insertAdjacentHTML("beforeend", `
   <dialog id="fileManager" aria-labelledby="fileManagerTitle">
     <div class="row"><h2 id="fileManagerTitle">Loaded files</h2><span class="spacer"></span><button id="closeFiles" aria-label="Close loaded files">Close</button></div>
     <div class="row"><label class="import-button">Load .fld files <input id="importFld" type="file" accept=".fld" multiple></label>
-    <button id="addBlankFile">New blank file</button></div>
-    <p id="fileManagerStatus" role="status"></p><div id="layerList"></div>
+    <button id="addBlankFile">New blank file</button><button id="downloadManagedFiles">Download all (ZIP)</button></div>
+    <p id="fileManagerStatus" role="status"></p><p class="sub">Drag a handle to reorder files, or focus it and press ↑ or ↓.</p><div id="layerList"></div>
     <div class="row file-manager-actions"><button id="compareFiles">Compare selected files</button><button id="mergeFiles">Merge selected into active file</button></div>
   </dialog>`);
 $("importFld").onchange = async (e) => {
@@ -334,7 +334,7 @@ const saveSection =
   $("saveProject").closest(".review-panel");
 saveSection.insertAdjacentHTML(
   "beforeend",
-  `<div class="export-controls"><label>Include <select id="exportSelection"><option value="all">Active file · all target fields</option><option value="selected">Selected target fields · other positions empty</option></select></label><label>Filename <input id="outFilename" value="edited.fld"></label><button id="instrumentExport" class="primary" disabled>Export .fld + review record</button><p id="exportResult" role="status"></p></div>`,
+  `<div class="export-controls"><label>Include <select id="exportSelection"><option value="all">Active file · all target fields</option><option value="selected">Selected target fields · other positions empty</option></select></label><label>Filename <input id="outFilename" value="edited.fld"></label><button id="instrumentExport" class="primary" disabled>Download field + review (ZIP)</button><p id="exportResult" role="status"></p></div><p id="reviewDownloadStatus" role="status"></p>`,
 );
 saveSection.querySelectorAll("button:disabled").forEach((b) => {
   if (b.id !== "instrumentExport") b.remove();
@@ -351,15 +351,23 @@ async function sha256(bytes) {
     .map((n) => n.toString(16).padStart(2, "0"))
     .join("");
 }
-function downloadBytes(name, bytes) {
-  const url = URL.createObjectURL(
-      new Blob([bytes], { type: "application/octet-stream" }),
-    ),
-    a = document.createElement("a");
+const downloadUrls = new WeakMap();
+function downloadFile(name, blob, status, message = "Ready to download.") {
+  const oldUrl = status && downloadUrls.get(status);
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url;
-  a.download = name;
+  a.download = portableFilename(name);
+  a.textContent = a.download;
+  if (status) {
+    downloadUrls.set(status, url);
+    status.replaceChildren(message + " ", a);
+  } else {
+    a.hidden = true;
+    document.body.append(a);
+  }
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (!status) a.remove();
+  if (oldUrl || !status) setTimeout(() => URL.revokeObjectURL(oldUrl || url), 60000);
 }
 // Export is always available. Fresh warnings are recorded, not used as a gate.
 function exportCandidate({ allFields = false } = {}) {
@@ -441,19 +449,21 @@ function rowsFromDocument(doc) {
 }
 document.body.insertAdjacentHTML(
   "beforeend",
-  '<dialog id="exportWarnings"><h2>Export with warnings</h2><p>The file can be downloaded. Review these warnings before using it in cellenONE.</p><ul id="exportWarningList"></ul><p id="exportGeometryWarning"></p><div class="row"><button id="cancelWarningExport">Cancel</button><button id="confirmWarningExport" class="primary">Export with warnings</button></div></dialog>',
+  '<dialog id="exportWarnings"><h2>Export with warnings</h2><p>The ZIP includes the field file and its review record. Review these warnings before using the field file in cellenONE.</p><ul id="exportWarningList"></ul><p id="exportGeometryWarning"></p><div class="row"><button id="cancelWarningExport">Cancel</button><button id="confirmWarningExport" class="primary">Download ZIP with warnings</button></div></dialog>',
 );
-let exportRequest = null;
+let exportRequest = null, exportInProgress = false;
 async function completeExport(request) {
+  if (!request || exportInProgress) return;
+  exportInProgress = true;
+  $("instrumentExport").disabled = $("confirmWarningExport").disabled = true;
   try {
-    if (!request) return;
     if (request.revision !== r3.revision)
       throw Error(
         "The layout changed during the export preview. Click Export again.",
       );
     const { doc, expanded } = request.candidate;
     const layer = currentLayer();
-    const filename = $("outFilename").value || "edited.fld";
+    const filename = request.filename;
     const verified = FldFormat.verify(doc, { allowWarnings: true });
     const [digest, sourceDigest] = await Promise.all([
       sha256(verified.bytes),
@@ -500,31 +510,30 @@ async function completeExport(request) {
       actions: clone(r3.actions),
       instrumentImportCheck: "Not performed by this browser application",
     };
-    downloadBytes(filename, verified.bytes);
-    downloadJSON(
-      filename.replace(/\.fld$/i, "") + "_review.json",
-      app.lastReport,
-    );
-    $("exportResult").textContent =
-      "Exported " +
-      verified.bytes.length +
-      " bytes" +
-      (request.warnings.length
-        ? " with " + request.warnings.length + " warnings"
-        : "") +
-      ". SHA-256 " +
-      digest;
+    const stem = filename.slice(0, -4);
+    const zip = fieldFilesZip([
+      { name: filename, data: verified.bytes },
+      { name: stem + "_review.json", data: new TextEncoder().encode(JSON.stringify(app.lastReport, null, 2)) },
+    ]);
     $("exportWarnings").close();
+    const warnings = request.warnings.length;
+    downloadFile(stem + ".zip", zip, $("exportResult"),
+      `Field and review record ready${warnings ? ` with ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}. SHA-256 ${digest}.`);
   } catch (e) {
     const message = "Export stopped. " + e.message;
     $("exportResult").textContent = message;
     if ($("exportWarnings").open) $("exportWarnings").close();
     toast(message);
+  } finally {
+    exportInProgress = false;
+    $("instrumentExport").disabled = $("confirmWarningExport").disabled = false;
   }
 }
 $("instrumentExport").onclick = () => {
+  if (exportInProgress) return;
   try {
-    const candidate = exportCandidate(),
+    const filename = fieldFilename($("outFilename").value || "edited.fld"),
+      candidate = exportCandidate(),
       warnings = [
         ...candidate.notices,
         ...checks()
@@ -535,7 +544,7 @@ $("instrumentExport").onclick = () => {
       warnings.unshift(
         "Export geometry will expand to retain occupied positions outside the current grid. This can change field spacing; inspect the target in cellenONE. The editor geometry remains unchanged.",
       );
-    exportRequest = { candidate, warnings, revision: r3.revision };
+    exportRequest = { candidate, warnings, filename, revision: r3.revision };
     if (warnings.length) {
       $("exportWarningList").replaceChildren(
         ...warnings.slice(0, 20).map((text) => {
@@ -590,6 +599,7 @@ $("saveReview").onclick = () =>
           actions: r3.actions,
           reviewOutOfDate: r3.reviewRevision !== r3.revision,
         },
+    $("reviewDownloadStatus"),
   );
 // Provenance stays at project level, not duplicated into every undo snapshot.
 const metadataBeforeProduction = projectMetadata;
@@ -635,7 +645,7 @@ record = (name) => {
   }
 };
 // Saved projects retain source bytes, canonical edited data, review and history.
-function saveEditableProject() {
+function saveEditableProject(status) {
   const metadata = projectMetadata();
   downloadJSON("cellenONE-project.json", {
     format: "cellenone-project-v1",
@@ -649,9 +659,13 @@ function saveEditableProject() {
     findings: r3.findings,
     reviewRevision: r3.reviewRevision,
     revision: r3.revision,
-  });
+  }, status);
 }
-$("saveProject").onclick = saveEditableProject;
+$("saveProject").onclick = () => {
+  const status = $("reviewDownloadStatus");
+  try { saveEditableProject(status); }
+  catch (err) { status.textContent = "Could not save session. " + err.message; }
+};
 async function openProjectFromInput(event, fromSessionMenu = false) {
   const file = event.target.files[0];
   event.target.value = "";
@@ -928,7 +942,7 @@ renderFindings = () => {
     !r3.accepted.some((accepted) => accepted.id === finding.id && accepted.revision === r3.revision));
   $("reviewState").textContent = stale ? "Needs review · out of date"
     : blocked ? "Export warnings" : unaccepted ? "Needs review" : "Export checks passed";
-  $("instrumentExport").disabled = false;
+  $("instrumentExport").disabled = exportInProgress;
   document.querySelectorAll("#findings .finding").forEach((div, i) => {
     const f = r3.findings[i],
       b = div.querySelector("button");

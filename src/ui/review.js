@@ -1368,16 +1368,9 @@ function renderFindings() {
     $("findings").textContent =
       "Run checks to inspect geometry, source wells, drop entries, and volume uniformity within each target field.";
 }
-function downloadJSON(name, data) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
-      type: "application/json",
-    }),
-    url = URL.createObjectURL(blob),
-    a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function downloadJSON(name, data, status) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  downloadFile(name, blob, status);
 }
 // Selection is the default. Painting is explicit from the Paint button or well menu.
 

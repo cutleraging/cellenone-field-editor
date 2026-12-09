@@ -1,20 +1,39 @@
-// Store the native files verbatim in a standard ZIP, without a network dependency.
+function portableFilename(value) {
+  const name = value.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_").trim().replace(/[. ]+$/, "");
+  if (!name) return "download";
+  return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? "_" + name : name;
+}
+function fieldFilename(value) {
+  const input = value.trim(), name = /\.fld$/i.test(input) ? input : input + ".fld";
+  if (!input || !name.slice(0, -4).trim() || portableFilename(name) !== name ||
+      /[. ]\.fld$/i.test(name))
+    throw Error("Enter a filename without folder separators or special filename characters.");
+  return name;
+}
+
+// Store the original bytes in a standard ZIP. Disambiguate older duplicate names.
 function fieldFilesZip(files) {
   const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
     for (let bit = 0; bit < 8; bit++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
     return n;
   });
   const encoder = new TextEncoder();
-  const local = [], directory = [], names = new Set();
+  const local = [], directory = [], used = new Set();
+  const filenames = files.map((file) => portableFilename(file.name));
+  const reserved = new Set(filenames.map((name) => name.toLowerCase()));
   let offset = 0, directorySize = 0;
   if (files.length > 0xffff) throw Error("Too many files for one ZIP.");
-  for (const file of files) {
-    const key = file.name.toLowerCase();
-    if (names.has(key) || /[/\\]/.test(file.name))
-      throw Error("Use unique filenames without folder separators.");
-    names.add(key);
-    const name = encoder.encode(file.name);
-    const data = FldFormat.bytes(file.text ?? atob(file.bytes));
+  for (const [index, file] of files.entries()) {
+    let filename = filenames[index];
+    if (used.has(filename.toLowerCase())) {
+      const [, stem, extension = ""] = filename.match(/^(.*?)(\.[^.]+)?$/);
+      let suffix = 2;
+      do { filename = `${stem} (${suffix++})${extension}`; }
+      while (used.has(filename.toLowerCase()) || reserved.has(filename.toLowerCase()));
+    }
+    used.add(filename.toLowerCase());
+    const name = encoder.encode(filename);
+    const data = file.data ?? FldFormat.bytes(file.text ?? atob(file.bytes));
     if (name.length > 0xffff || offset + data.length + name.length + 30 > 0xffffffff)
       throw Error("The field files are too large for a ZIP download.");
     let crc = 0xffffffff;

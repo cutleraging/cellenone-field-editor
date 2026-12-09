@@ -156,6 +156,7 @@ async function storeTemplate(template) {
   await ProjectRecovery.saveTemplate(template);
   localTemplates.push(template);
   selectedTemplate = template;
+  $("templateDownloadStatus").textContent = "";
   renderTemplates();
 }
 function templateButton(label, action) {
@@ -169,6 +170,10 @@ function renderTemplates() {
   if (!templates.includes(selectedTemplate)) selectedTemplate = templates[0] ?? null;
   $("templateFolders").replaceChildren(...templates.map((template) => {
     const button = templateButton(template.name, () => {
+      if (selectedTemplate !== template) {
+        $("templateStatus").textContent = "";
+        $("templateDownloadStatus").textContent = "";
+      }
       selectedTemplate = template;
       renderTemplates();
     });
@@ -482,9 +487,10 @@ document.querySelector("main").insertAdjacentHTML("beforeend", `
       <h3 id="templateName"></h3><p id="templateOrigin" class="sub"></p>
       <ol id="templateFiles"></ol>
       <div class="row"><button id="openTemplate" class="primary">Open experiment</button>
-      <button id="editTemplate">Edit roles and reference</button>
-      <button id="exportTemplate">Export template</button>
+      <button id="editTemplate">Edit template</button>
+      <button id="exportTemplate">Download template (ZIP)</button>
       <button id="deleteTemplate">Delete template</button></div>
+      <p id="templateDownloadStatus" role="status"></p>
     </section>
   </div>
 </section>`);
@@ -504,7 +510,7 @@ document.body.insertAdjacentHTML("beforeend", `
   </div>
   <div id="sessionDownloads" class="row" hidden>
     <button id="saveSession">Save current session</button>
-    <button id="exportSessionFields">Export all field files</button>
+    <button id="exportSessionFields">Download all field files (ZIP)</button>
   </div>
   <p id="startupStatus" role="status"></p>
 </dialog>
@@ -663,14 +669,11 @@ $("openSavedSession").onclick = () => $("savedSessionFile").click();
 $("savedSessionFile").onchange = (event) => openProjectFromInput(event, true);
 $("saveSession").onclick = () => {
   try {
-    saveEditableProject();
-    $("startupStatus").textContent = "Downloaded the editable project. Reopen it with Open saved session.";
+    saveEditableProject($("startupStatus"));
   } catch (err) { $("startupStatus").textContent = err.message; }
 };
-$("exportSessionFields").onclick = () => {
-  const status = $("startupStatus");
+function downloadSessionFields(status) {
   try {
-    const used = new Set(), existing = new Set(app.layers.map((layer) => layer.name.toLowerCase()));
     const warnings = [];
     const entries = app.layers.map((layer) => {
       try {
@@ -679,24 +682,19 @@ $("exportSessionFields").onclick = () => {
           : buildExportCandidate(layer, clone(layer.document.geometry), saved ?? FieldProject.toSlots(layer.document));
         const { doc, notices, expanded } = candidate;
         const verified = FldFormat.verify(doc, { allowWarnings: true });
-        let name = layer.name;
-        const stem = name.replace(/\.fld$/i, "");
-        for (let index = 2; used.has(name.toLowerCase()); index++) {
-          const alternate = `${stem} (${index}).fld`;
-          if (!existing.has(alternate.toLowerCase())) name = alternate;
-        }
-        used.add(name.toLowerCase());
+        const name = layer.name;
         if (expanded) warnings.push(name + ": geometry expanded to retain all occupied positions.");
         if (notices.length || FldFormat.validate(doc).length)
           warnings.push(name + ": review the layout before instrument use.");
-        return { name, text: verified.text };
+        return { name, data: verified.bytes };
       } catch (err) { throw Error(layer.name + ": " + err.message); }
     });
-    downloadBytes("cellenONE-field-files.zip", fieldFilesZip(entries));
-    status.textContent = `Downloaded ${entries.length} field file${entries.length === 1 ? "" : "s"} in one ZIP.` +
-      (warnings.length ? " " + warnings.join(" ") : "");
+    downloadFile("cellenONE-field-files.zip", fieldFilesZip(entries), status,
+      `${entries.length} field file${entries.length === 1 ? "" : "s"} ready in one ZIP.` +
+      (warnings.length ? " " + warnings.join(" ") : ""));
   } catch (err) { status.textContent = "Could not export all field files. " + err.message; }
-};
+}
+$("exportSessionFields").onclick = () => downloadSessionFields($("startupStatus"));
 $("startupDialog").addEventListener("cancel", (e) => { if (app.initializing) e.preventDefault(); });
 $("returnToSession").onclick = () => $("startupDialog").close();
 $("newBlank").onclick = () => {
@@ -713,7 +711,7 @@ let templateDraft;
 function prepareTemplateForm(files, { importing = false, name = "", referenceFile, existingTemplate } = {}) {
   const entries = sortTemplateFiles(files);
   templateDraft = { files: entries, importing, existingTemplate };
-  $("nameTemplateTitle").textContent = existingTemplate ? "Edit roles and reference" : importing ? "Import template" : "Save as template";
+  $("nameTemplateTitle").textContent = existingTemplate ? "Edit template" : importing ? "Import template" : "Save as template";
   $("confirmSaveTemplate").textContent = existingTemplate ? "Save changes" : importing ? "Import template" : "Save template";
   $("newTemplateName").readOnly = !!existingTemplate;
   $("newTemplateName").value = name;
@@ -728,12 +726,19 @@ function prepareTemplateForm(files, { importing = false, name = "", referenceFil
       ? preferred : candidates.length === 1 ? String(candidates[0]) : "";
   };
   $("importTemplateRoles").replaceChildren(...entries.map((entry) => {
-    const label = document.createElement("label"), select = document.createElement("select");
+    const row = document.createElement("div");
+    row.className = "template-file-row";
+    const filename = document.createElement("input"), select = document.createElement("select");
+    filename.value = entry.name;
+    filename.required = true;
+    filename.setAttribute("aria-label", "Filename for " + entry.name);
+    select.setAttribute("aria-label", "Role for " + entry.name);
     select.replaceChildren(...Object.entries(FieldExperiment.roles).map(([role, name]) => new Option(name, role)));
     select.value = entry.role;
     select.onchange = () => { entry.role = select.value; updateReferenceOptions(reference.value); };
-    label.append(entry.name, select);
-    return label;
+    filename.oninput = () => { entry.name = filename.value; updateReferenceOptions(reference.value); };
+    row.append(filename, select);
+    return row;
   }));
   updateReferenceOptions(referenceFile ? String(entries.indexOf(referenceFile)) : existingTemplate ? "" : undefined);
   $("nameTemplateDialog").showModal();
@@ -759,14 +764,22 @@ $("templateForm").onsubmit = async (e) => {
   try {
     const choice = $("importTemplateReference").value;
     const reference = choice === "" ? null : Number(choice);
-    const { importing, files, existingTemplate } = templateDraft;
+    const { importing, existingTemplate } = templateDraft;
+    const names = new Set();
+    const files = templateDraft.files.map((file) => {
+      const filename = fieldFilename(file.name), key = filename.toLowerCase();
+      if (names.has(key)) throw Error("Use unique filenames. " + filename + " appears more than once.");
+      names.add(key);
+      return { ...file, name: filename };
+    });
     if (existingTemplate) {
-      const updated = { ...existingTemplate, files, reference };
+      const updated = orderTemplate({ ...existingTemplate, files, reference });
       const bundled = existingTemplate.id === builtinTemplate.id;
       await ProjectRecovery.updateTemplate(updated, bundled);
       if (bundled) builtinTemplate = updated;
       else localTemplates = localTemplates.map((template) => template.id === updated.id ? updated : template);
       selectedTemplate = updated;
+      $("templateDownloadStatus").textContent = "";
       renderTemplates();
     } else await storeTemplate({ format: templateFormat, name, id: crypto.randomUUID(), reference, files });
     $("nameTemplateDialog").close();
@@ -776,9 +789,13 @@ $("templateForm").onsubmit = async (e) => {
   finally { button.disabled = false; }
 };
 $("exportTemplate").onclick = () => {
+  const status = $("templateDownloadStatus");
   try {
-    downloadBytes(selectedTemplate.name + ".zip", fieldFilesZip(selectedTemplate.files));
-  } catch (err) { $("templateStatus").textContent = err.message; }
+    const template = selectedTemplate;
+    if (!template?.files.length) return;
+    downloadFile(template.name + ".zip", fieldFilesZip(template.files), status,
+      `Template ZIP ready with ${template.files.length} native field file${template.files.length === 1 ? "" : "s"}.`);
+  } catch (err) { status.textContent = "Could not download template. " + err.message; }
 };
 $("deleteTemplate").onclick = async () => {
   const template = selectedTemplate;
@@ -795,6 +812,7 @@ $("deleteTemplate").onclick = async () => {
       localTemplates = localTemplates.filter((item) => item !== template);
     }
     deletedSelection = selectedTemplate === template;
+    if (deletedSelection) $("templateDownloadStatus").textContent = "";
     $("templateStatus").textContent = `Deleted ${template.name}.`;
   } catch (err) {
     $("templateStatus").textContent = "Could not delete template. " + err.message;

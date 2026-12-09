@@ -126,7 +126,7 @@ function occupiedOutsideGeometry(layer) {
 function unloadFile(layer) {
   syncLayer();
   if ((FldFormat.dataSignature(layer.document) !== layer.document.source.signature ||
-      occupiedOutsideGeometry(layer) || layer.roleEdited ||
+      occupiedOutsideGeometry(layer) || layer.roleEdited || layer.nameEdited ||
       !same(layer.viewState?.protected || [], layer.originalState?.protected || [])) &&
       !confirm(`Unload ${layer.name} and discard its unsaved changes?`)) return;
   if (app.compareIds.size) setComparison();
@@ -193,15 +193,121 @@ function updateFileManagerActions() {
     button.textContent = enabled ? label + " (" + count + ")" : label;
   }
 }
+function managedFilesChanged() {
+  app.metadataEdited = true;
+  app.experimentRevision++;
+  r3.revision++;
+  app.lastReport = null;
+  if (app.compareIds.size) setComparison([...app.compareIds]);
+  else refresh();
+  renderExperimentWarning();
+  renderFileManager();
+  scheduleRecovery();
+}
+function moveLoadedFile(layer, index) {
+  const from = app.layers.indexOf(layer);
+  if (from < 0 || from === index || index < 0 || index >= app.layers.length) return;
+  app.layers.splice(from, 1);
+  app.layers.splice(index, 0, layer);
+  managedFilesChanged();
+  $("fileManagerStatus").textContent = `Moved ${layer.name} to position ${index + 1}.`;
+  document.querySelector(`[data-layer-id="${CSS.escape(layer.id)}"] .file-reorder-handle`)?.focus();
+}
+let draggingLayer = null;
+function clearFileDropMarker() {
+  $("layerList").querySelectorAll("[data-drop-side]").forEach((item) => delete item.dataset.dropSide);
+}
+function addFileReorder(row, layer) {
+  const handle = document.createElement("button");
+  handle.type = "button";
+  handle.className = "file-reorder-handle";
+  handle.textContent = "↕";
+  handle.setAttribute("aria-label", "Reorder " + layer.name);
+  handle.title = "Drag to reorder or press an arrow key";
+  handle.disabled = app.layers.length < 2;
+  handle.draggable = !handle.disabled;
+  handle.ondragstart = (event) => {
+    draggingLayer = layer;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", layer.id);
+  };
+  handle.ondragend = () => { draggingLayer = null; clearFileDropMarker(); };
+  handle.onkeydown = (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    moveLoadedFile(layer, app.layers.indexOf(layer) + (event.key === "ArrowUp" ? -1 : 1));
+  };
+  const afterRow = (event) => {
+    const rect = row.getBoundingClientRect();
+    return event.clientY >= rect.top + rect.height / 2;
+  };
+  row.ondragover = (event) => {
+    if (!draggingLayer) return;
+    event.preventDefault();
+    clearFileDropMarker();
+    if (draggingLayer !== layer) row.dataset.dropSide = afterRow(event) ? "after" : "before";
+  };
+  row.ondrop = (event) => {
+    if (!draggingLayer) return;
+    event.preventDefault();
+    const moved = draggingLayer, from = app.layers.indexOf(moved);
+    const insertion = app.layers.indexOf(layer) + Number(afterRow(event));
+    draggingLayer = null;
+    clearFileDropMarker();
+    if (moved !== layer) moveLoadedFile(moved, insertion - Number(from < insertion));
+  };
+  return handle;
+}
+
+document.body.insertAdjacentHTML("beforeend", `
+  <dialog id="renameFieldDialog" aria-labelledby="renameFieldTitle">
+    <form id="renameFieldForm">
+      <h2 id="renameFieldTitle">Rename field file</h2>
+      <label>Filename <input id="renameFieldName" required autofocus></label>
+      <p id="renameFieldStatus" role="status"></p>
+      <div class="row"><button type="button" id="cancelRenameField">Cancel</button>
+      <button class="primary" type="submit">Rename</button></div>
+    </form>
+  </dialog>`);
+let renameLayer;
+function openFieldRename(layer) {
+  renameLayer = layer;
+  $("renameFieldName").value = layer.name;
+  $("renameFieldStatus").textContent = "";
+  $("renameFieldDialog").showModal();
+  $("renameFieldName").select();
+}
+$("cancelRenameField").onclick = () => $("renameFieldDialog").close();
+$("renameFieldForm").onsubmit = (event) => {
+  event.preventDefault();
+  try {
+    const layer = renameLayer;
+    const name = fieldFilename($("renameFieldName").value);
+    if (app.layers.some((item) => item !== layer && item.name.toLowerCase() === name.toLowerCase()))
+      throw Error("A loaded file already uses that name.");
+    $("renameFieldDialog").close();
+    if (name === layer.name) return;
+    layer.name = layer.document.name = name;
+    layer.nameEdited = true;
+    if (layer === currentLayer()) updateFileUI();
+    managedFilesChanged();
+    $("fileManagerStatus").textContent = `Renamed to ${name}.`;
+    document.querySelector(`[data-layer-id="${CSS.escape(layer.id)}"] .loaded-file-name`)?.focus();
+  } catch (err) { $("renameFieldStatus").textContent = err.message; }
+};
+
 function renderFileManager() {
   syncLayer();
   const base = currentLayer();
   $("layerList").replaceChildren(...app.layers.map((layer) => {
     const row = document.createElement("div");
     row.className = "file-manager-row";
+    row.dataset.layerId = layer.id;
     const info = document.createElement("div");
     const active = layer === base;
-    info.append(fileSwatch(layer), templateButton(layer.name, () => openFileForEditing(layer.id)));
+    const name = templateButton(layer.name, () => openFileForEditing(layer.id));
+    name.className = "loaded-file-name";
+    info.append(addFileReorder(row, layer), fileSwatch(layer), name);
     const description = document.createElement("p");
     description.className = "sub";
     description.textContent = [active ? "Active file" : "", layer.document.mode === "drops" ? "Drop" : "Volume (pL)"]
@@ -218,9 +324,11 @@ function renderFileManager() {
     unload.setAttribute("aria-label", "Unload " + layer.name);
     const duplicate = templateButton("Duplicate", () => duplicateLoadedFile(layer));
     duplicate.setAttribute("aria-label", "Duplicate " + layer.name);
+    const rename = templateButton("Rename", () => openFieldRename(layer));
+    rename.setAttribute("aria-label", "Rename " + layer.name);
     const actions = document.createElement("div");
     actions.className = "loaded-file-actions";
-    actions.append(duplicate, unload);
+    actions.append(rename, duplicate, unload);
     row.append(info, compare, merge, actions);
     return row;
   }));
@@ -264,6 +372,7 @@ $("activeFilename").onclick = () => {
   $("fileManager").showModal();
 };
 $("closeFiles").onclick = () => $("fileManager").close();
+$("downloadManagedFiles").onclick = () => downloadSessionFields($("fileManagerStatus"));
 $("compareFiles").onclick = () => {
   const selected = alignedLayers().filter((layer) => compareChoices.has(layer.id));
   if (selected.length < 2) return;

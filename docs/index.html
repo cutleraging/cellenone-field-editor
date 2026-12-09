@@ -645,6 +645,10 @@
       .file-manager-row label .sub { display: block; }
       .file-manager-row button { max-width: 100%; overflow-wrap: anywhere; }
       .loaded-file-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+      .file-reorder-handle { cursor: grab; margin-inline-end: .3rem; }
+      .file-reorder-handle:active { cursor: grabbing; }
+      .file-manager-row[data-drop-side="before"] { box-shadow: inset 0 3px #16679f; }
+      .file-manager-row[data-drop-side="after"] { box-shadow: inset 0 -3px #16679f; }
       .file-swatch { display: inline-block; flex: none; width: .8rem; height: .8rem; margin-inline: .15rem .35rem; border: 1px solid #314354; border-radius: 50%; }
       .spot-files-popup { position: fixed; z-index: 35; max-width: min(28rem, 90vw); max-height: min(20rem, 65vh);
         overflow: auto; background: #fff; border: 1px solid #99b2c3; border-radius: 6px; padding: .65rem;
@@ -1170,6 +1174,9 @@
   #differenceLegend b { font-size: 1.12em; }
   .import-template-options { display: grid; gap: .6rem; }
   #importTemplateRoles { max-height: 40dvh; overflow: auto; }
+  .template-file-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, auto); gap: .4rem; }
+  .template-file-row input { width: 100%; min-width: 0; }
+  #fileManagerStatus a, #startupStatus a, #templateDownloadStatus a, #reviewDownloadStatus a, #exportResult a { overflow-wrap: anywhere; }
   #nameTemplateDialog { max-height: calc(100dvh - 16px); overflow: auto; }
   @media (max-width: 650px) {
     header { gap: .35rem .45rem; }
@@ -1190,7 +1197,7 @@
           ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
         ></span>
         <div>
-          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.08.1</small></h1>
+          <h1>cellenONE Field Editor <small class="editor-version">v2026.12.09</small></h1>
           
         </div>
       </div>
@@ -2269,23 +2276,42 @@ if (typeof module !== "undefined") module.exports = FieldExperiment;
 
 
 // SOURCE: core/template-zip.js
-// Store the native files verbatim in a standard ZIP, without a network dependency.
+function portableFilename(value) {
+  const name = value.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_").trim().replace(/[. ]+$/, "");
+  if (!name) return "download";
+  return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? "_" + name : name;
+}
+function fieldFilename(value) {
+  const input = value.trim(), name = /\.fld$/i.test(input) ? input : input + ".fld";
+  if (!input || !name.slice(0, -4).trim() || portableFilename(name) !== name ||
+      /[. ]\.fld$/i.test(name))
+    throw Error("Enter a filename without folder separators or special filename characters.");
+  return name;
+}
+
+// Store the original bytes in a standard ZIP. Disambiguate older duplicate names.
 function fieldFilesZip(files) {
   const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
     for (let bit = 0; bit < 8; bit++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
     return n;
   });
   const encoder = new TextEncoder();
-  const local = [], directory = [], names = new Set();
+  const local = [], directory = [], used = new Set();
+  const filenames = files.map((file) => portableFilename(file.name));
+  const reserved = new Set(filenames.map((name) => name.toLowerCase()));
   let offset = 0, directorySize = 0;
   if (files.length > 0xffff) throw Error("Too many files for one ZIP.");
-  for (const file of files) {
-    const key = file.name.toLowerCase();
-    if (names.has(key) || /[/\\]/.test(file.name))
-      throw Error("Use unique filenames without folder separators.");
-    names.add(key);
-    const name = encoder.encode(file.name);
-    const data = FldFormat.bytes(file.text ?? atob(file.bytes));
+  for (const [index, file] of files.entries()) {
+    let filename = filenames[index];
+    if (used.has(filename.toLowerCase())) {
+      const [, stem, extension = ""] = filename.match(/^(.*?)(\.[^.]+)?$/);
+      let suffix = 2;
+      do { filename = `${stem} (${suffix++})${extension}`; }
+      while (used.has(filename.toLowerCase()) || reserved.has(filename.toLowerCase()));
+    }
+    used.add(filename.toLowerCase());
+    const name = encoder.encode(filename);
+    const data = file.data ?? FldFormat.bytes(file.text ?? atob(file.bytes));
     if (name.length > 0xffff || offset + data.length + name.length + 30 > 0xffffffff)
       throw Error("The field files are too large for a ZIP download.");
     let crc = 0xffffffff;
@@ -4638,16 +4664,9 @@ function renderFindings() {
     $("findings").textContent =
       "Run checks to inspect geometry, source wells, drop entries, and volume uniformity within each target field.";
 }
-function downloadJSON(name, data) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
-      type: "application/json",
-    }),
-    url = URL.createObjectURL(blob),
-    a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function downloadJSON(name, data, status) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  downloadFile(name, blob, status);
 }
 // Selection is the default. Painting is explicit from the Paint button or well menu.
 
@@ -5981,7 +6000,7 @@ function updateFileUI() {
     productionMode === "volume" ? "Volume (pL)" : "Drops";
   document.querySelector('label[for="drops"]').textContent =
     productionMode === "volume" ? "Volume (pL)" : "Drops per source well";
-  $("outFilename").value = l.name.replace(/\.fld$/i, "") + "_edited.fld";
+  $("outFilename").value = portableFilename(l.name.replace(/\.fld$/i, "") + "_edited.fld");
   $("exportSelection").value = app.exportSelection;
 }
 document.querySelector("main").insertAdjacentHTML("beforebegin",
@@ -5992,8 +6011,8 @@ document.body.insertAdjacentHTML("beforeend", `
   <dialog id="fileManager" aria-labelledby="fileManagerTitle">
     <div class="row"><h2 id="fileManagerTitle">Loaded files</h2><span class="spacer"></span><button id="closeFiles" aria-label="Close loaded files">Close</button></div>
     <div class="row"><label class="import-button">Load .fld files <input id="importFld" type="file" accept=".fld" multiple></label>
-    <button id="addBlankFile">New blank file</button></div>
-    <p id="fileManagerStatus" role="status"></p><div id="layerList"></div>
+    <button id="addBlankFile">New blank file</button><button id="downloadManagedFiles">Download all (ZIP)</button></div>
+    <p id="fileManagerStatus" role="status"></p><p class="sub">Drag a handle to reorder files, or focus it and press ↑ or ↓.</p><div id="layerList"></div>
     <div class="row file-manager-actions"><button id="compareFiles">Compare selected files</button><button id="mergeFiles">Merge selected into active file</button></div>
   </dialog>`);
 $("importFld").onchange = async (e) => {
@@ -6116,7 +6135,7 @@ const saveSection =
   $("saveProject").closest(".review-panel");
 saveSection.insertAdjacentHTML(
   "beforeend",
-  `<div class="export-controls"><label>Include <select id="exportSelection"><option value="all">Active file · all target fields</option><option value="selected">Selected target fields · other positions empty</option></select></label><label>Filename <input id="outFilename" value="edited.fld"></label><button id="instrumentExport" class="primary" disabled>Export .fld + review record</button><p id="exportResult" role="status"></p></div>`,
+  `<div class="export-controls"><label>Include <select id="exportSelection"><option value="all">Active file · all target fields</option><option value="selected">Selected target fields · other positions empty</option></select></label><label>Filename <input id="outFilename" value="edited.fld"></label><button id="instrumentExport" class="primary" disabled>Download field + review (ZIP)</button><p id="exportResult" role="status"></p></div><p id="reviewDownloadStatus" role="status"></p>`,
 );
 saveSection.querySelectorAll("button:disabled").forEach((b) => {
   if (b.id !== "instrumentExport") b.remove();
@@ -6133,15 +6152,23 @@ async function sha256(bytes) {
     .map((n) => n.toString(16).padStart(2, "0"))
     .join("");
 }
-function downloadBytes(name, bytes) {
-  const url = URL.createObjectURL(
-      new Blob([bytes], { type: "application/octet-stream" }),
-    ),
-    a = document.createElement("a");
+const downloadUrls = new WeakMap();
+function downloadFile(name, blob, status, message = "Ready to download.") {
+  const oldUrl = status && downloadUrls.get(status);
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url;
-  a.download = name;
+  a.download = portableFilename(name);
+  a.textContent = a.download;
+  if (status) {
+    downloadUrls.set(status, url);
+    status.replaceChildren(message + " ", a);
+  } else {
+    a.hidden = true;
+    document.body.append(a);
+  }
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (!status) a.remove();
+  if (oldUrl || !status) setTimeout(() => URL.revokeObjectURL(oldUrl || url), 60000);
 }
 // Export is always available. Fresh warnings are recorded, not used as a gate.
 function exportCandidate({ allFields = false } = {}) {
@@ -6223,19 +6250,21 @@ function rowsFromDocument(doc) {
 }
 document.body.insertAdjacentHTML(
   "beforeend",
-  '<dialog id="exportWarnings"><h2>Export with warnings</h2><p>The file can be downloaded. Review these warnings before using it in cellenONE.</p><ul id="exportWarningList"></ul><p id="exportGeometryWarning"></p><div class="row"><button id="cancelWarningExport">Cancel</button><button id="confirmWarningExport" class="primary">Export with warnings</button></div></dialog>',
+  '<dialog id="exportWarnings"><h2>Export with warnings</h2><p>The ZIP includes the field file and its review record. Review these warnings before using the field file in cellenONE.</p><ul id="exportWarningList"></ul><p id="exportGeometryWarning"></p><div class="row"><button id="cancelWarningExport">Cancel</button><button id="confirmWarningExport" class="primary">Download ZIP with warnings</button></div></dialog>',
 );
-let exportRequest = null;
+let exportRequest = null, exportInProgress = false;
 async function completeExport(request) {
+  if (!request || exportInProgress) return;
+  exportInProgress = true;
+  $("instrumentExport").disabled = $("confirmWarningExport").disabled = true;
   try {
-    if (!request) return;
     if (request.revision !== r3.revision)
       throw Error(
         "The layout changed during the export preview. Click Export again.",
       );
     const { doc, expanded } = request.candidate;
     const layer = currentLayer();
-    const filename = $("outFilename").value || "edited.fld";
+    const filename = request.filename;
     const verified = FldFormat.verify(doc, { allowWarnings: true });
     const [digest, sourceDigest] = await Promise.all([
       sha256(verified.bytes),
@@ -6282,31 +6311,30 @@ async function completeExport(request) {
       actions: clone(r3.actions),
       instrumentImportCheck: "Not performed by this browser application",
     };
-    downloadBytes(filename, verified.bytes);
-    downloadJSON(
-      filename.replace(/\.fld$/i, "") + "_review.json",
-      app.lastReport,
-    );
-    $("exportResult").textContent =
-      "Exported " +
-      verified.bytes.length +
-      " bytes" +
-      (request.warnings.length
-        ? " with " + request.warnings.length + " warnings"
-        : "") +
-      ". SHA-256 " +
-      digest;
+    const stem = filename.slice(0, -4);
+    const zip = fieldFilesZip([
+      { name: filename, data: verified.bytes },
+      { name: stem + "_review.json", data: new TextEncoder().encode(JSON.stringify(app.lastReport, null, 2)) },
+    ]);
     $("exportWarnings").close();
+    const warnings = request.warnings.length;
+    downloadFile(stem + ".zip", zip, $("exportResult"),
+      `Field and review record ready${warnings ? ` with ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}. SHA-256 ${digest}.`);
   } catch (e) {
     const message = "Export stopped. " + e.message;
     $("exportResult").textContent = message;
     if ($("exportWarnings").open) $("exportWarnings").close();
     toast(message);
+  } finally {
+    exportInProgress = false;
+    $("instrumentExport").disabled = $("confirmWarningExport").disabled = false;
   }
 }
 $("instrumentExport").onclick = () => {
+  if (exportInProgress) return;
   try {
-    const candidate = exportCandidate(),
+    const filename = fieldFilename($("outFilename").value || "edited.fld"),
+      candidate = exportCandidate(),
       warnings = [
         ...candidate.notices,
         ...checks()
@@ -6317,7 +6345,7 @@ $("instrumentExport").onclick = () => {
       warnings.unshift(
         "Export geometry will expand to retain occupied positions outside the current grid. This can change field spacing; inspect the target in cellenONE. The editor geometry remains unchanged.",
       );
-    exportRequest = { candidate, warnings, revision: r3.revision };
+    exportRequest = { candidate, warnings, filename, revision: r3.revision };
     if (warnings.length) {
       $("exportWarningList").replaceChildren(
         ...warnings.slice(0, 20).map((text) => {
@@ -6372,6 +6400,7 @@ $("saveReview").onclick = () =>
           actions: r3.actions,
           reviewOutOfDate: r3.reviewRevision !== r3.revision,
         },
+    $("reviewDownloadStatus"),
   );
 // Provenance stays at project level, not duplicated into every undo snapshot.
 const metadataBeforeProduction = projectMetadata;
@@ -6417,7 +6446,7 @@ record = (name) => {
   }
 };
 // Saved projects retain source bytes, canonical edited data, review and history.
-function saveEditableProject() {
+function saveEditableProject(status) {
   const metadata = projectMetadata();
   downloadJSON("cellenONE-project.json", {
     format: "cellenone-project-v1",
@@ -6431,9 +6460,13 @@ function saveEditableProject() {
     findings: r3.findings,
     reviewRevision: r3.reviewRevision,
     revision: r3.revision,
-  });
+  }, status);
 }
-$("saveProject").onclick = saveEditableProject;
+$("saveProject").onclick = () => {
+  const status = $("reviewDownloadStatus");
+  try { saveEditableProject(status); }
+  catch (err) { status.textContent = "Could not save session. " + err.message; }
+};
 async function openProjectFromInput(event, fromSessionMenu = false) {
   const file = event.target.files[0];
   event.target.value = "";
@@ -6710,7 +6743,7 @@ renderFindings = () => {
     !r3.accepted.some((accepted) => accepted.id === finding.id && accepted.revision === r3.revision));
   $("reviewState").textContent = stale ? "Needs review · out of date"
     : blocked ? "Export warnings" : unaccepted ? "Needs review" : "Export checks passed";
-  $("instrumentExport").disabled = false;
+  $("instrumentExport").disabled = exportInProgress;
   document.querySelectorAll("#findings .finding").forEach((div, i) => {
     const f = r3.findings[i],
       b = div.querySelector("button");
@@ -6897,6 +6930,7 @@ async function storeTemplate(template) {
   await ProjectRecovery.saveTemplate(template);
   localTemplates.push(template);
   selectedTemplate = template;
+  $("templateDownloadStatus").textContent = "";
   renderTemplates();
 }
 function templateButton(label, action) {
@@ -6910,6 +6944,10 @@ function renderTemplates() {
   if (!templates.includes(selectedTemplate)) selectedTemplate = templates[0] ?? null;
   $("templateFolders").replaceChildren(...templates.map((template) => {
     const button = templateButton(template.name, () => {
+      if (selectedTemplate !== template) {
+        $("templateStatus").textContent = "";
+        $("templateDownloadStatus").textContent = "";
+      }
       selectedTemplate = template;
       renderTemplates();
     });
@@ -7223,9 +7261,10 @@ document.querySelector("main").insertAdjacentHTML("beforeend", `
       <h3 id="templateName"></h3><p id="templateOrigin" class="sub"></p>
       <ol id="templateFiles"></ol>
       <div class="row"><button id="openTemplate" class="primary">Open experiment</button>
-      <button id="editTemplate">Edit roles and reference</button>
-      <button id="exportTemplate">Export template</button>
+      <button id="editTemplate">Edit template</button>
+      <button id="exportTemplate">Download template (ZIP)</button>
       <button id="deleteTemplate">Delete template</button></div>
+      <p id="templateDownloadStatus" role="status"></p>
     </section>
   </div>
 </section>`);
@@ -7245,7 +7284,7 @@ document.body.insertAdjacentHTML("beforeend", `
   </div>
   <div id="sessionDownloads" class="row" hidden>
     <button id="saveSession">Save current session</button>
-    <button id="exportSessionFields">Export all field files</button>
+    <button id="exportSessionFields">Download all field files (ZIP)</button>
   </div>
   <p id="startupStatus" role="status"></p>
 </dialog>
@@ -7404,14 +7443,11 @@ $("openSavedSession").onclick = () => $("savedSessionFile").click();
 $("savedSessionFile").onchange = (event) => openProjectFromInput(event, true);
 $("saveSession").onclick = () => {
   try {
-    saveEditableProject();
-    $("startupStatus").textContent = "Downloaded the editable project. Reopen it with Open saved session.";
+    saveEditableProject($("startupStatus"));
   } catch (err) { $("startupStatus").textContent = err.message; }
 };
-$("exportSessionFields").onclick = () => {
-  const status = $("startupStatus");
+function downloadSessionFields(status) {
   try {
-    const used = new Set(), existing = new Set(app.layers.map((layer) => layer.name.toLowerCase()));
     const warnings = [];
     const entries = app.layers.map((layer) => {
       try {
@@ -7420,24 +7456,19 @@ $("exportSessionFields").onclick = () => {
           : buildExportCandidate(layer, clone(layer.document.geometry), saved ?? FieldProject.toSlots(layer.document));
         const { doc, notices, expanded } = candidate;
         const verified = FldFormat.verify(doc, { allowWarnings: true });
-        let name = layer.name;
-        const stem = name.replace(/\.fld$/i, "");
-        for (let index = 2; used.has(name.toLowerCase()); index++) {
-          const alternate = `${stem} (${index}).fld`;
-          if (!existing.has(alternate.toLowerCase())) name = alternate;
-        }
-        used.add(name.toLowerCase());
+        const name = layer.name;
         if (expanded) warnings.push(name + ": geometry expanded to retain all occupied positions.");
         if (notices.length || FldFormat.validate(doc).length)
           warnings.push(name + ": review the layout before instrument use.");
-        return { name, text: verified.text };
+        return { name, data: verified.bytes };
       } catch (err) { throw Error(layer.name + ": " + err.message); }
     });
-    downloadBytes("cellenONE-field-files.zip", fieldFilesZip(entries));
-    status.textContent = `Downloaded ${entries.length} field file${entries.length === 1 ? "" : "s"} in one ZIP.` +
-      (warnings.length ? " " + warnings.join(" ") : "");
+    downloadFile("cellenONE-field-files.zip", fieldFilesZip(entries), status,
+      `${entries.length} field file${entries.length === 1 ? "" : "s"} ready in one ZIP.` +
+      (warnings.length ? " " + warnings.join(" ") : ""));
   } catch (err) { status.textContent = "Could not export all field files. " + err.message; }
-};
+}
+$("exportSessionFields").onclick = () => downloadSessionFields($("startupStatus"));
 $("startupDialog").addEventListener("cancel", (e) => { if (app.initializing) e.preventDefault(); });
 $("returnToSession").onclick = () => $("startupDialog").close();
 $("newBlank").onclick = () => {
@@ -7454,7 +7485,7 @@ let templateDraft;
 function prepareTemplateForm(files, { importing = false, name = "", referenceFile, existingTemplate } = {}) {
   const entries = sortTemplateFiles(files);
   templateDraft = { files: entries, importing, existingTemplate };
-  $("nameTemplateTitle").textContent = existingTemplate ? "Edit roles and reference" : importing ? "Import template" : "Save as template";
+  $("nameTemplateTitle").textContent = existingTemplate ? "Edit template" : importing ? "Import template" : "Save as template";
   $("confirmSaveTemplate").textContent = existingTemplate ? "Save changes" : importing ? "Import template" : "Save template";
   $("newTemplateName").readOnly = !!existingTemplate;
   $("newTemplateName").value = name;
@@ -7469,12 +7500,19 @@ function prepareTemplateForm(files, { importing = false, name = "", referenceFil
       ? preferred : candidates.length === 1 ? String(candidates[0]) : "";
   };
   $("importTemplateRoles").replaceChildren(...entries.map((entry) => {
-    const label = document.createElement("label"), select = document.createElement("select");
+    const row = document.createElement("div");
+    row.className = "template-file-row";
+    const filename = document.createElement("input"), select = document.createElement("select");
+    filename.value = entry.name;
+    filename.required = true;
+    filename.setAttribute("aria-label", "Filename for " + entry.name);
+    select.setAttribute("aria-label", "Role for " + entry.name);
     select.replaceChildren(...Object.entries(FieldExperiment.roles).map(([role, name]) => new Option(name, role)));
     select.value = entry.role;
     select.onchange = () => { entry.role = select.value; updateReferenceOptions(reference.value); };
-    label.append(entry.name, select);
-    return label;
+    filename.oninput = () => { entry.name = filename.value; updateReferenceOptions(reference.value); };
+    row.append(filename, select);
+    return row;
   }));
   updateReferenceOptions(referenceFile ? String(entries.indexOf(referenceFile)) : existingTemplate ? "" : undefined);
   $("nameTemplateDialog").showModal();
@@ -7500,14 +7538,22 @@ $("templateForm").onsubmit = async (e) => {
   try {
     const choice = $("importTemplateReference").value;
     const reference = choice === "" ? null : Number(choice);
-    const { importing, files, existingTemplate } = templateDraft;
+    const { importing, existingTemplate } = templateDraft;
+    const names = new Set();
+    const files = templateDraft.files.map((file) => {
+      const filename = fieldFilename(file.name), key = filename.toLowerCase();
+      if (names.has(key)) throw Error("Use unique filenames. " + filename + " appears more than once.");
+      names.add(key);
+      return { ...file, name: filename };
+    });
     if (existingTemplate) {
-      const updated = { ...existingTemplate, files, reference };
+      const updated = orderTemplate({ ...existingTemplate, files, reference });
       const bundled = existingTemplate.id === builtinTemplate.id;
       await ProjectRecovery.updateTemplate(updated, bundled);
       if (bundled) builtinTemplate = updated;
       else localTemplates = localTemplates.map((template) => template.id === updated.id ? updated : template);
       selectedTemplate = updated;
+      $("templateDownloadStatus").textContent = "";
       renderTemplates();
     } else await storeTemplate({ format: templateFormat, name, id: crypto.randomUUID(), reference, files });
     $("nameTemplateDialog").close();
@@ -7517,9 +7563,13 @@ $("templateForm").onsubmit = async (e) => {
   finally { button.disabled = false; }
 };
 $("exportTemplate").onclick = () => {
+  const status = $("templateDownloadStatus");
   try {
-    downloadBytes(selectedTemplate.name + ".zip", fieldFilesZip(selectedTemplate.files));
-  } catch (err) { $("templateStatus").textContent = err.message; }
+    const template = selectedTemplate;
+    if (!template?.files.length) return;
+    downloadFile(template.name + ".zip", fieldFilesZip(template.files), status,
+      `Template ZIP ready with ${template.files.length} native field file${template.files.length === 1 ? "" : "s"}.`);
+  } catch (err) { status.textContent = "Could not download template. " + err.message; }
 };
 $("deleteTemplate").onclick = async () => {
   const template = selectedTemplate;
@@ -7536,6 +7586,7 @@ $("deleteTemplate").onclick = async () => {
       localTemplates = localTemplates.filter((item) => item !== template);
     }
     deletedSelection = selectedTemplate === template;
+    if (deletedSelection) $("templateDownloadStatus").textContent = "";
     $("templateStatus").textContent = `Deleted ${template.name}.`;
   } catch (err) {
     $("templateStatus").textContent = "Could not delete template. " + err.message;
@@ -7911,7 +7962,7 @@ function occupiedOutsideGeometry(layer) {
 function unloadFile(layer) {
   syncLayer();
   if ((FldFormat.dataSignature(layer.document) !== layer.document.source.signature ||
-      occupiedOutsideGeometry(layer) || layer.roleEdited ||
+      occupiedOutsideGeometry(layer) || layer.roleEdited || layer.nameEdited ||
       !same(layer.viewState?.protected || [], layer.originalState?.protected || [])) &&
       !confirm(`Unload ${layer.name} and discard its unsaved changes?`)) return;
   if (app.compareIds.size) setComparison();
@@ -7978,15 +8029,121 @@ function updateFileManagerActions() {
     button.textContent = enabled ? label + " (" + count + ")" : label;
   }
 }
+function managedFilesChanged() {
+  app.metadataEdited = true;
+  app.experimentRevision++;
+  r3.revision++;
+  app.lastReport = null;
+  if (app.compareIds.size) setComparison([...app.compareIds]);
+  else refresh();
+  renderExperimentWarning();
+  renderFileManager();
+  scheduleRecovery();
+}
+function moveLoadedFile(layer, index) {
+  const from = app.layers.indexOf(layer);
+  if (from < 0 || from === index || index < 0 || index >= app.layers.length) return;
+  app.layers.splice(from, 1);
+  app.layers.splice(index, 0, layer);
+  managedFilesChanged();
+  $("fileManagerStatus").textContent = `Moved ${layer.name} to position ${index + 1}.`;
+  document.querySelector(`[data-layer-id="${CSS.escape(layer.id)}"] .file-reorder-handle`)?.focus();
+}
+let draggingLayer = null;
+function clearFileDropMarker() {
+  $("layerList").querySelectorAll("[data-drop-side]").forEach((item) => delete item.dataset.dropSide);
+}
+function addFileReorder(row, layer) {
+  const handle = document.createElement("button");
+  handle.type = "button";
+  handle.className = "file-reorder-handle";
+  handle.textContent = "↕";
+  handle.setAttribute("aria-label", "Reorder " + layer.name);
+  handle.title = "Drag to reorder or press an arrow key";
+  handle.disabled = app.layers.length < 2;
+  handle.draggable = !handle.disabled;
+  handle.ondragstart = (event) => {
+    draggingLayer = layer;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", layer.id);
+  };
+  handle.ondragend = () => { draggingLayer = null; clearFileDropMarker(); };
+  handle.onkeydown = (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    moveLoadedFile(layer, app.layers.indexOf(layer) + (event.key === "ArrowUp" ? -1 : 1));
+  };
+  const afterRow = (event) => {
+    const rect = row.getBoundingClientRect();
+    return event.clientY >= rect.top + rect.height / 2;
+  };
+  row.ondragover = (event) => {
+    if (!draggingLayer) return;
+    event.preventDefault();
+    clearFileDropMarker();
+    if (draggingLayer !== layer) row.dataset.dropSide = afterRow(event) ? "after" : "before";
+  };
+  row.ondrop = (event) => {
+    if (!draggingLayer) return;
+    event.preventDefault();
+    const moved = draggingLayer, from = app.layers.indexOf(moved);
+    const insertion = app.layers.indexOf(layer) + Number(afterRow(event));
+    draggingLayer = null;
+    clearFileDropMarker();
+    if (moved !== layer) moveLoadedFile(moved, insertion - Number(from < insertion));
+  };
+  return handle;
+}
+
+document.body.insertAdjacentHTML("beforeend", `
+  <dialog id="renameFieldDialog" aria-labelledby="renameFieldTitle">
+    <form id="renameFieldForm">
+      <h2 id="renameFieldTitle">Rename field file</h2>
+      <label>Filename <input id="renameFieldName" required autofocus></label>
+      <p id="renameFieldStatus" role="status"></p>
+      <div class="row"><button type="button" id="cancelRenameField">Cancel</button>
+      <button class="primary" type="submit">Rename</button></div>
+    </form>
+  </dialog>`);
+let renameLayer;
+function openFieldRename(layer) {
+  renameLayer = layer;
+  $("renameFieldName").value = layer.name;
+  $("renameFieldStatus").textContent = "";
+  $("renameFieldDialog").showModal();
+  $("renameFieldName").select();
+}
+$("cancelRenameField").onclick = () => $("renameFieldDialog").close();
+$("renameFieldForm").onsubmit = (event) => {
+  event.preventDefault();
+  try {
+    const layer = renameLayer;
+    const name = fieldFilename($("renameFieldName").value);
+    if (app.layers.some((item) => item !== layer && item.name.toLowerCase() === name.toLowerCase()))
+      throw Error("A loaded file already uses that name.");
+    $("renameFieldDialog").close();
+    if (name === layer.name) return;
+    layer.name = layer.document.name = name;
+    layer.nameEdited = true;
+    if (layer === currentLayer()) updateFileUI();
+    managedFilesChanged();
+    $("fileManagerStatus").textContent = `Renamed to ${name}.`;
+    document.querySelector(`[data-layer-id="${CSS.escape(layer.id)}"] .loaded-file-name`)?.focus();
+  } catch (err) { $("renameFieldStatus").textContent = err.message; }
+};
+
 function renderFileManager() {
   syncLayer();
   const base = currentLayer();
   $("layerList").replaceChildren(...app.layers.map((layer) => {
     const row = document.createElement("div");
     row.className = "file-manager-row";
+    row.dataset.layerId = layer.id;
     const info = document.createElement("div");
     const active = layer === base;
-    info.append(fileSwatch(layer), templateButton(layer.name, () => openFileForEditing(layer.id)));
+    const name = templateButton(layer.name, () => openFileForEditing(layer.id));
+    name.className = "loaded-file-name";
+    info.append(addFileReorder(row, layer), fileSwatch(layer), name);
     const description = document.createElement("p");
     description.className = "sub";
     description.textContent = [active ? "Active file" : "", layer.document.mode === "drops" ? "Drop" : "Volume (pL)"]
@@ -8003,9 +8160,11 @@ function renderFileManager() {
     unload.setAttribute("aria-label", "Unload " + layer.name);
     const duplicate = templateButton("Duplicate", () => duplicateLoadedFile(layer));
     duplicate.setAttribute("aria-label", "Duplicate " + layer.name);
+    const rename = templateButton("Rename", () => openFieldRename(layer));
+    rename.setAttribute("aria-label", "Rename " + layer.name);
     const actions = document.createElement("div");
     actions.className = "loaded-file-actions";
-    actions.append(duplicate, unload);
+    actions.append(rename, duplicate, unload);
     row.append(info, compare, merge, actions);
     return row;
   }));
@@ -8049,6 +8208,7 @@ $("activeFilename").onclick = () => {
   $("fileManager").showModal();
 };
 $("closeFiles").onclick = () => $("fileManager").close();
+$("downloadManagedFiles").onclick = () => downloadSessionFields($("fileManagerStatus"));
 $("compareFiles").onclick = () => {
   const selected = alignedLayers().filter((layer) => compareChoices.has(layer.id));
   if (selected.length < 2) return;
